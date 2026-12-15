@@ -161,6 +161,9 @@ Load an image and encode it to a compressed GPU texture.
     An existing texture to write the result into instead of allocating a new one. Without `outputMipLevel` it is a hint, reused only when its width, height, mipmap count, and format match the resolved output; otherwise a fresh texture is allocated and returned. Default: `undefined`.
 
   - **`outputMipLevel`** (`number`)
+
+  - **`outputLayer`** (`number`)
+    Array layer of `outputTexture` that receives the encode, to update one element of a texture array or one face of a cube map (faces are layers 0–5: +X, −X, +Y, −Y, +Z, −Z). When specified, `outputTexture` is required and must contain the layer. For SparkGL, the texture description needs `target: "2d-array"` and `layerCount`, or `target: "cube"`. Default: `undefined`.
     Mip level of `outputTexture` that receives level 0 of the encode, with generated mipmaps following at the next levels. Lets several encodes fill one mip chain, for example a small preview first and the full image later. When specified, `outputTexture` is required and must fit the encode. Default: `undefined`.
 
 #### Returns

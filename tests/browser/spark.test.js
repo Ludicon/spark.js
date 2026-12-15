@@ -111,7 +111,7 @@ test("Spark: allocateMipmaps avoids reallocation when mipmaps are requested late
 })
 
 // Decode one mip level of a compressed texture to RGBA8 by sampling it in a render pass.
-async function readTexture(device, texture, width, height, level = 0) {
+async function readTexture(device, texture, width, height, level = 0, layer = 0) {
   const module = device.createShaderModule({
     code: `
       @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -137,7 +137,12 @@ async function readTexture(device, texture, width, height, level = 0) {
   const buffer = device.createBuffer({ size: bytesPerRow * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
   const bindGroup = device.createBindGroup({
     layout: pipeline.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: texture.createView({ baseMipLevel: level, mipLevelCount: 1 }) }]
+    entries: [
+      {
+        binding: 0,
+        resource: texture.createView({ dimension: "2d", baseMipLevel: level, mipLevelCount: 1, baseArrayLayer: layer, arrayLayerCount: 1 })
+      }
+    ]
   })
 
   const encoder = device.createCommandEncoder()
@@ -475,6 +480,83 @@ test("Spark: a caller-supplied mip chain is encoded one level per call", async (
     }
 
     chain.destroy()
+    spark.dispose()
+  })
+  device.destroy()
+})
+
+// Texture arrays and cube maps (a 2D texture with 6 layers) are filled one layer per encode.
+for (const [name, layerCount] of [
+  ["texture array", 3],
+  ["cube map", 6]
+]) {
+  test(`Spark: outputLayer fills the layers of a ${name}`, async () => {
+    const device = await createDevice()
+    const options = { format: "rgb", mips: true }
+    const images = await Promise.all(Array.from({ length: layerCount }, (_, i) => makeNoiseImage(64, 64, i + 1)))
+
+    await expectNoValidationErrors(device, async () => {
+      const spark = await Spark.create(device)
+      const refs = []
+      for (const image of images) refs.push(await spark.encodeTexture(image, options))
+
+      const array = device.createTexture({
+        size: [64, 64, layerCount],
+        mipLevelCount: refs[0].mipLevelCount,
+        format: refs[0].format,
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+      })
+      if (layerCount === 6) array.createView({ dimension: "cube" })
+
+      // Fill the layers in reverse order.
+      for (let layer = layerCount - 1; layer >= 0; layer--) {
+        const result = await spark.encodeTexture(images[layer], { ...options, outputTexture: array, outputLayer: layer })
+        assert.equal(result, array, `layer ${layer} did not write into the output texture`)
+      }
+
+      for (let layer = 0; layer < layerCount; layer++) {
+        for (let level = 0; level < array.mipLevelCount; level++) {
+          const size = Math.max(1, 64 >> level)
+          const actual = await readTexture(device, array, size, size, level, layer)
+          const expected = await readTexture(device, refs[layer], size, size, level)
+          const diff = firstDifference(actual, expected)
+          assert.ok(!diff, `layer ${layer} level ${level}: ${diff}`)
+        }
+      }
+
+      for (const texture of [...refs, array]) texture.destroy()
+      spark.dispose()
+    })
+    device.destroy()
+  })
+}
+
+test("Spark: outputLayer validates the output texture", async () => {
+  const device = await createDevice()
+  const options = { format: "rgb" }
+
+  await expectNoValidationErrors(device, async () => {
+    const spark = await Spark.create(device)
+    const image = await makeNoiseImage(64, 64, 1)
+    const single = await spark.encodeTexture(image, options)
+    const array = device.createTexture({
+      size: [64, 64, 3],
+      format: single.format,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+    })
+
+    await assert.rejects(spark.encodeTexture(image, { ...options, outputTexture: array, outputLayer: 3 }), /does not fit/)
+    await assert.rejects(spark.encodeTexture(image, { ...options, outputTexture: single, outputLayer: 1 }), /does not fit/)
+    await assert.rejects(spark.encodeTexture(image, { ...options, outputLayer: 0 }), /requires an outputTexture/)
+    await assert.rejects(spark.encodeTexture(image, { ...options, outputTexture: array, outputLayer: -1 }), /non-negative integer/)
+    assert.equal(await spark.encodeTexture(image, { ...options, outputTexture: array, outputLayer: 2 }), array)
+    assert.equal(await spark.encodeTexture(image, { ...options, outputTexture: single, outputLayer: 0 }), single)
+
+    // Without outputLayer an array is only a hint, and a multi-layer texture is never reused.
+    const fresh = await spark.encodeTexture(image, { ...options, outputTexture: array })
+    assert.ok(fresh !== array, "a layered hint should allocate a fresh texture")
+
+    for (const texture of [single, array, fresh]) texture.destroy()
     spark.dispose()
   })
   device.destroy()

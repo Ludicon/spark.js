@@ -555,6 +555,17 @@ class Spark {
    * @param {boolean} [options.flipY=false]
    *        Whether to vertically flip the image before encoding.
    *
+   * @param {GPUTexture} [options.outputTexture]
+   *        An existing texture to write the result into instead of allocating a new one.
+   *
+   * @param {number} [options.outputMipLevel]
+   *        Mip level of outputTexture that receives level 0 of the encode.
+   *
+   * @param {number} [options.outputLayer]
+   *        Array layer of outputTexture that receives the encode, for texture arrays and cube
+   *        maps (faces in the order +X, -X, +Y, -Y, +Z, -Z). When specified, outputTexture is
+   *        required and must be a 2D texture with that layer.
+   *
    * @returns {Promise<GPUTexture>} A promise resolving to the encoded GPU texture.
    */
   async encodeTexture(source, options = {}) {
@@ -640,14 +651,24 @@ class Spark {
 
     // Resolve the output texture before creating any resource, so that a rejected
     // outputTexture has no side effects. A texture we cannot copy into never matches.
-    const { reuse: reuseOutput, outputMipLevel } = resolveOutputTexture(
+    const {
+      reuse: reuseOutput,
+      outputMipLevel,
+      outputLayer
+    } = resolveOutputTexture(
       options,
       options.outputTexture
         ? {
             width: options.outputTexture.width,
             height: options.outputTexture.height,
             mipLevelCount: options.outputTexture.mipLevelCount,
-            format: options.outputTexture.usage & GPUTextureUsage.COPY_DST ? options.outputTexture.format : "not copyable"
+            layerCount: options.outputTexture.depthOrArrayLayers,
+            // Only 2D textures (including arrays and cube maps, which are 2D with 6 layers) can
+            // receive the result.
+            format:
+              options.outputTexture.usage & GPUTextureUsage.COPY_DST && options.outputTexture.dimension === "2d"
+                ? options.outputTexture.format
+                : "not copyable"
           }
         : null,
       { width, height, mipmapCount, encodedMipmapCount, format: webgpuFormat }
@@ -896,7 +917,8 @@ class Spark {
         },
         {
           texture: outputTexture,
-          mipLevel: outputMipLevel + m
+          mipLevel: outputMipLevel + m,
+          origin: { x: 0, y: 0, z: outputLayer }
         },
         {
           width: bufferRanges[m].bw * 4,

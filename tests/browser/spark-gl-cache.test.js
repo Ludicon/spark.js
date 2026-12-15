@@ -587,3 +587,182 @@ test("SparkGL: flipY flips every source type", async () => {
   await spark.dispose()
   assert.equal(tracker.live.size, 0, `leaked GL resources: ${tracker.describe()}`)
 })
+
+// Decode one mip level of one layer of a compressed array or cube map texture back to RGBA8.
+// `kind` is "array" or "cube".
+function readLayer(gl, texture, kind, layer, level, width, height) {
+  const glTarget = kind === "cube" ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D_ARRAY
+  // Cube faces are sampled at texel centers with the standard face orientation.
+  const faceDirections = ["vec3(1.0, -v, -u)", "vec3(-1.0, -v, u)", "vec3(u, 1.0, v)", "vec3(u, -1.0, -v)", "vec3(u, -v, 1.0)", "vec3(-u, -v, -1.0)"]
+  const fetch =
+    kind === "cube"
+      ? `vec2 st = (gl_FragCoord.xy) / vec2(float(uSize.x), float(uSize.y));
+         float u = st.x * 2.0 - 1.0;
+         float v = st.y * 2.0 - 1.0;
+         vec3 dir = ${faceDirections[layer]};
+         fragColor = textureLod(uTexture, dir, float(uLevel));`
+      : `fragColor = texelFetch(uTexture, ivec3(ivec2(gl_FragCoord.xy), ${layer}), uLevel);`
+  const vs = `#version 300 es
+    void main() {
+      vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+      gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+    }`
+  const fs = `#version 300 es
+    precision highp float;
+    uniform highp ${kind === "cube" ? "samplerCube" : "sampler2DArray"} uTexture;
+    uniform int uLevel;
+    uniform ivec2 uSize;
+    out vec4 fragColor;
+    void main() {
+      ${fetch}
+    }`
+  const compile = (type, src) => {
+    const shader = gl.createShader(type)
+    gl.shaderSource(shader, src)
+    gl.compileShader(shader)
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader))
+    return shader
+  }
+  const vsShader = compile(gl.VERTEX_SHADER, vs)
+  const fsShader = compile(gl.FRAGMENT_SHADER, fs)
+  const program = gl.createProgram()
+  gl.attachShader(program, vsShader)
+  gl.attachShader(program, fsShader)
+  gl.linkProgram(program)
+
+  const target = gl.createTexture()
+  gl.bindTexture(gl.TEXTURE_2D, target)
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height)
+  const fbo = gl.createFramebuffer()
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0)
+
+  gl.useProgram(program)
+  gl.activeTexture(gl.TEXTURE0)
+  gl.bindTexture(glTarget, texture)
+  if (kind === "cube") {
+    gl.texParameteri(glTarget, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST)
+    gl.texParameteri(glTarget, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+  }
+  gl.uniform1i(gl.getUniformLocation(program, "uTexture"), 0)
+  gl.uniform1i(gl.getUniformLocation(program, "uLevel"), level)
+  gl.uniform2i(gl.getUniformLocation(program, "uSize"), width, height)
+  gl.viewport(0, 0, width, height)
+  gl.drawArrays(gl.TRIANGLES, 0, 3)
+
+  const pixels = new Uint8Array(width * height * 4)
+  gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+
+  gl.deleteFramebuffer(fbo)
+  gl.deleteTexture(target)
+  gl.bindTexture(glTarget, null)
+  gl.useProgram(null)
+  gl.deleteProgram(program)
+  gl.deleteShader(vsShader)
+  gl.deleteShader(fsShader)
+  return pixels
+}
+
+// Texture arrays and cube maps are filled one layer (or face) per encode.
+for (const [kind, layerCount] of [
+  ["array", 3],
+  ["cube", 6]
+]) {
+  test(`SparkGL: outputLayer fills the layers of a ${kind === "cube" ? "cube map" : "texture array"}`, async () => {
+    const tracker = createGL()
+    const gl = tracker.gl
+    const spark = SparkGL.create(gl)
+    const options = { format: "rgb", mips: true }
+    const images = await Promise.all(Array.from({ length: layerCount }, (_, i) => makeNoiseImage(64, 64, i + 1)))
+
+    const refs = []
+    for (const image of images) refs.push(await spark.encodeTexture(image, options))
+
+    // Allocate the destination texture the way a caller would.
+    const glTarget = kind === "cube" ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D_ARRAY
+    const texture = gl.createTexture()
+    gl.bindTexture(glTarget, texture)
+    if (kind === "cube") gl.texStorage2D(glTarget, refs[0].mipmapCount, refs[0].format, 64, 64)
+    else gl.texStorage3D(glTarget, refs[0].mipmapCount, refs[0].format, 64, 64, layerCount)
+    gl.bindTexture(glTarget, null)
+
+    const output = {
+      texture,
+      width: 64,
+      height: 64,
+      mipmapCount: refs[0].mipmapCount,
+      format: refs[0].format,
+      target: kind === "cube" ? "cube" : "2d-array",
+      layerCount
+    }
+
+    // Fill the layers in reverse order.
+    for (let layer = layerCount - 1; layer >= 0; layer--) {
+      const result = await spark.encodeTexture(images[layer], { ...options, outputTexture: output, outputLayer: layer })
+      assert.equal(result.texture, texture, `layer ${layer} did not write into the output texture`)
+      assert.equal(result.layerCount, layerCount, "result should describe the output texture")
+      assert.equal(result.target, output.target, "result should describe the output texture")
+    }
+
+    for (let layer = 0; layer < layerCount; layer++) {
+      for (let level = 0; level < output.mipmapCount; level++) {
+        const size = Math.max(1, 64 >> level)
+        const actual = readLayer(gl, texture, kind, layer, level, size, size)
+        const expected = readMipLevel(gl, refs[layer].texture, level, size, size)
+        const diff = firstDifference(actual, expected)
+        assert.ok(!diff, `layer ${layer} level ${level}: ${diff}`)
+      }
+    }
+
+    for (const ref of refs) gl.deleteTexture(ref.texture)
+    gl.deleteTexture(texture)
+    await spark.dispose()
+    assert.equal(tracker.live.size, 0, `leaked GL resources: ${tracker.describe()}`)
+  })
+}
+
+test("SparkGL: outputLayer validates the output texture and preserves GL state", async () => {
+  const tracker = createGL()
+  const gl = tracker.gl
+  const spark = SparkGL.create(gl)
+  const options = { format: "rgb" }
+  const image = await makeNoiseImage(64, 64, 1)
+  const single = await spark.encodeTexture(image, options)
+
+  const array = gl.createTexture()
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, array)
+  gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, single.format, 64, 64, 3)
+  const arrayDesc = { texture: array, width: 64, height: 64, mipmapCount: 1, format: single.format, target: "2d-array", layerCount: 3 }
+  const cube = gl.createTexture()
+  gl.bindTexture(gl.TEXTURE_CUBE_MAP, cube)
+  gl.texStorage2D(gl.TEXTURE_CUBE_MAP, 1, single.format, 64, 64)
+  const cubeDesc = { texture: cube, width: 64, height: 64, mipmapCount: 1, format: single.format, target: "cube" }
+
+  await assert.rejects(spark.encodeTexture(image, { ...options, outputTexture: arrayDesc, outputLayer: 3 }), /does not fit/)
+  await assert.rejects(spark.encodeTexture(image, { ...options, outputTexture: cubeDesc, outputLayer: 6 }), /does not fit/)
+  await assert.rejects(spark.encodeTexture(image, { ...options, outputTexture: single, outputLayer: 1 }), /does not fit/)
+  await assert.rejects(spark.encodeTexture(image, { ...options, outputLayer: 0 }), /requires an outputTexture/)
+  await assert.rejects(spark.encodeTexture(image, { ...options, outputTexture: arrayDesc, outputLayer: -1 }), /non-negative integer/)
+  await assert.rejects(
+    spark.encodeTexture(image, { ...options, outputTexture: { ...single, target: "3d" }, outputLayer: 0 }),
+    /Unsupported outputTexture target/
+  )
+  assert.equal((await spark.encodeTexture(image, { ...options, outputTexture: single, outputLayer: 0 })).texture, single.texture)
+
+  // The caller's bindings survive an encode into an array or a cube map.
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, array)
+  gl.bindTexture(gl.TEXTURE_CUBE_MAP, cube)
+  await spark.encodeTexture(image, { ...options, outputTexture: arrayDesc, outputLayer: 2 })
+  await spark.encodeTexture(image, { ...options, outputTexture: cubeDesc, outputLayer: 5 })
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_2D_ARRAY), array, "TEXTURE_BINDING_2D_ARRAY was changed")
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_CUBE_MAP), cube, "TEXTURE_BINDING_CUBE_MAP was changed")
+
+  // Without outputLayer a layered texture is only a hint and is never reused.
+  const fresh = await spark.encodeTexture(image, { ...options, outputTexture: arrayDesc })
+  assert.ok(fresh.texture !== array, "a layered hint should allocate a fresh texture")
+  assert.equal(fresh.layerCount, undefined, "a fresh texture is a plain 2D texture")
+
+  for (const texture of [single.texture, array, cube, fresh.texture]) gl.deleteTexture(texture)
+  await spark.dispose()
+  assert.equal(tracker.live.size, 0, `leaked GL resources: ${tracker.describe()}`)
+})
