@@ -405,6 +405,45 @@ class Spark {
   }
 
   /**
+   * Returns the format that `encodeTexture` would produce for the given options, without encoding anything.
+   *
+   * Use it to allocate an `outputTexture` (such as a texture array or cube map) before the first encode.
+   * Accepts the same `format`, `preferLowQuality` and `srgb` options as `encodeTexture`.
+   *
+   * `format: "auto"` is not supported, because it depends on the contents of the image. Request a
+   * channel mask such as `"rgb"` or `"rgba"` instead.
+   *
+   * @param {Object} [options]
+   * @param {string} [options.format="rgb"]
+   * @param {boolean} [options.preferLowQuality=false]
+   * @param {boolean} [options.srgb=false]
+   * @returns {{format: string, sparkFormat: string, srgb: boolean, blockSize: number}}
+   *          The WebGPU texture format, the Spark format name, whether it is sRGB, and the bytes per 4x4 block.
+   *
+   * @example
+   * const { format } = spark.resolveFormat({ format: "rgb", preferLowQuality: true })
+   * const texture = device.createTexture({ size: [w, h, 32], format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST })
+   */
+  resolveFormat(options = {}) {
+    assert(this.#device, "Spark is not initialized")
+    const formatOption = options.format ?? "rgb"
+    if (formatOption == "auto") {
+      throw new Error('resolveFormat does not support format "auto"; specify a channel mask such as "rgb" instead.')
+    }
+    const format = this.#getPreferredFormat(formatOption, options.preferLowQuality)
+    if (format === undefined) {
+      throw new Error(`Unsupported format: ${formatOption}`)
+    }
+    const srgb = !!((options.srgb || formatOption.endsWith("srgb")) && isFormatRGB(format))
+    return {
+      format: SparkWebGPUFormats[format] + (srgb ? "-srgb" : ""),
+      sparkFormat: SparkFormatName[format],
+      srgb,
+      blockSize: SparkBlockSize[format]
+    }
+  }
+
+  /**
    * Determines the set of WebGPU features to request when initializing the device.
    *
    * This function inspects the given `adapter` to see which texture compression and shader
@@ -555,6 +594,17 @@ class Spark {
    * @param {boolean} [options.flipY=false]
    *        Whether to vertically flip the image before encoding.
    *
+   * @param {GPUTexture} [options.outputTexture]
+   *        An existing texture to write the result into instead of allocating a new one.
+   *
+   * @param {number} [options.outputMipLevel]
+   *        Mip level of outputTexture that receives level 0 of the encode.
+   *
+   * @param {number} [options.outputLayer]
+   *        Array layer of outputTexture that receives the encode, for texture arrays and cube
+   *        maps (faces in the order +X, -X, +Y, -Y, +Z, -Z). When specified, outputTexture is
+   *        required and must be a 2D texture with that layer.
+   *
    * @returns {Promise<GPUTexture>} A promise resolving to the encoded GPU texture.
    */
   async encodeTexture(source, options = {}) {
@@ -640,14 +690,24 @@ class Spark {
 
     // Resolve the output texture before creating any resource, so that a rejected
     // outputTexture has no side effects. A texture we cannot copy into never matches.
-    const { reuse: reuseOutput, outputMipLevel } = resolveOutputTexture(
+    const {
+      reuse: reuseOutput,
+      outputMipLevel,
+      outputLayer
+    } = resolveOutputTexture(
       options,
       options.outputTexture
         ? {
             width: options.outputTexture.width,
             height: options.outputTexture.height,
             mipLevelCount: options.outputTexture.mipLevelCount,
-            format: options.outputTexture.usage & GPUTextureUsage.COPY_DST ? options.outputTexture.format : "not copyable"
+            layerCount: options.outputTexture.depthOrArrayLayers,
+            // Only 2D textures (including arrays and cube maps, which are 2D with 6 layers) can
+            // receive the result.
+            format:
+              options.outputTexture.usage & GPUTextureUsage.COPY_DST && options.outputTexture.dimension === "2d"
+                ? options.outputTexture.format
+                : "not copyable"
           }
         : null,
       { width, height, mipmapCount, encodedMipmapCount, format: webgpuFormat }
@@ -896,7 +956,8 @@ class Spark {
         },
         {
           texture: outputTexture,
-          mipLevel: outputMipLevel + m
+          mipLevel: outputMipLevel + m,
+          origin: { x: 0, y: 0, z: outputLayer }
         },
         {
           width: bufferRanges[m].bw * 4,

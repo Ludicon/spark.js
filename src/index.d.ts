@@ -166,6 +166,24 @@ export interface SparkEncodeOptions {
    * @default undefined (level 0, with `outputTexture` treated as a hint)
    */
   outputMipLevel?: number
+
+  /**
+   * Array layer of `outputTexture` that receives the encode. Use it to update one element of a
+   * texture array, or one face of a cube map. Cube map faces are layers 0 to 5 in the order
+   * +X, -X, +Y, -Y, +Z, -Z.
+   *
+   * - For Spark: `outputTexture` is a 2D `GPUTexture` with `depthOrArrayLayers` layers (a cube
+   *   map is a 2D texture with 6 layers).
+   * - For SparkGL: `outputTexture` describes a `"2d-array"` or `"cube"` texture, see
+   *   `SparkGLOutputTexture`.
+   *
+   * It can be combined with `outputMipLevel`. When specified (even as 0), `outputTexture` is
+   * required and validated: it must contain the layer and fit the encode, otherwise `encodeTexture`
+   * throws. Without it, a texture with more than one layer is never reused.
+   *
+   * @default undefined (layer 0, with `outputTexture` treated as a hint)
+   */
+  outputLayer?: number
 }
 
 /**
@@ -217,6 +235,14 @@ export class Spark {
    * @returns True if format is supported
    */
   isFormatSupported(format: string | number): boolean
+
+  /**
+   * Returns the format `encodeTexture` would produce for the given options, without encoding anything.
+   * Use it to allocate an `outputTexture` before the first encode. `format: "auto"` is not supported:
+   * it depends on the image contents, so request a channel mask such as "rgb" instead.
+   * @param options - Accepts `format`, `preferLowQuality` and `srgb`
+   */
+  resolveFormat(options?: SparkResolveFormatOptions): SparkResolvedFormat
 
   /**
    * Frees cached temporary GPU resources when cacheTempResources option is enabled.
@@ -320,6 +346,18 @@ export interface SparkGLOutputTexture {
    * Number of mipmap levels allocated
    */
   mipmapCount: number
+
+  /**
+   * Kind of texture: `"2d"` (default), `"2d-array"` or `"cube"`. Arrays and cube maps are
+   * written with `outputLayer`.
+   */
+  target?: "2d" | "2d-array" | "cube"
+
+  /**
+   * Number of layers of a `"2d-array"` texture. A `"cube"` texture always has 6 (one per
+   * face), a `"2d"` texture 1.
+   */
+  layerCount?: number
 }
 
 /**
@@ -386,6 +424,13 @@ export class SparkGL {
   isFormatSupported(format: string | number): boolean
 
   /**
+   * Returns the format `encodeTexture` would produce for the given options, without encoding anything.
+   * Use it to allocate an output texture before the first encode.
+   * @param options - Accepts `format`, `preferLowQuality` and `srgb`
+   */
+  resolveFormat(options?: SparkResolveFormatOptions): SparkResolvedFormat
+
+  /**
    * Frees cached temporary GPU resources when cacheTempResources option is enabled.
    * Call this when you're done encoding textures to free up GPU memory.
    */
@@ -393,3 +438,19 @@ export class SparkGL {
 }
 
 export default Spark
+
+export interface SparkResolveFormatOptions {
+  format?: string
+  preferLowQuality?: boolean
+  srgb?: boolean
+}
+
+export interface SparkResolvedFormat {
+  /** WebGPU texture format string (Spark) or WebGL internal format enum (SparkGL). */
+  format: string | number
+  /** Spark format name, e.g. "bc1-rgb". */
+  sparkFormat: string
+  srgb: boolean
+  /** Bytes per 4x4 block. */
+  blockSize: number
+}

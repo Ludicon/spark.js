@@ -61,44 +61,52 @@ export function resolveMipmapCount(options, width, height) {
 /**
  * Decide whether the caller's output texture receives the encoded result.
  *
- * `existing` describes options.outputTexture as { width, height, mipLevelCount, format } (null
- * when none was given); `expected` is the resolved encode as { width, height, mipmapCount,
- * encodedMipmapCount, format }.
+ * `existing` describes options.outputTexture as { width, height, mipLevelCount, layerCount,
+ * format } (null when none was given; layerCount defaults to 1); `expected` is the resolved
+ * encode as { width, height, mipmapCount, encodedMipmapCount, format }.
  *
- * Without `outputMipLevel`, the texture is a hint: it is reused only when it matches the texture
- * the encode would allocate exactly, otherwise the caller gets a fresh texture. With
- * `outputMipLevel` (even 0), the texture is a requirement: level 0 of the encode lands at that mip
- * level, the texture must be the encode scaled up by that many levels and have room for all the
- * encoded levels, and a mismatch throws.
+ * Without `outputMipLevel` and `outputLayer`, the texture is a hint: it is reused only when it
+ * matches the texture the encode would allocate exactly (a single layer), otherwise the caller
+ * gets a fresh texture. With either option (even 0), the texture is a requirement: level 0 of
+ * the encode lands at that mip level of that layer, the texture must be the encode scaled up by
+ * that many levels, have room for all the encoded levels and contain the layer, and a mismatch
+ * throws.
  *
- * Returns { reuse, outputMipLevel }.
+ * Returns { reuse, outputMipLevel, outputLayer }.
  */
 export function resolveOutputTexture(options, existing, expected) {
   const outputMipLevel = options.outputMipLevel ?? 0
-  const strict = options.outputMipLevel !== undefined
+  const outputLayer = options.outputLayer ?? 0
+  const strict = options.outputMipLevel !== undefined || options.outputLayer !== undefined
   if (!Number.isInteger(outputMipLevel) || outputMipLevel < 0) {
     throw new Error(`outputMipLevel must be a non-negative integer, got ${outputMipLevel}`)
   }
+  if (!Number.isInteger(outputLayer) || outputLayer < 0) {
+    throw new Error(`outputLayer must be a non-negative integer, got ${outputLayer}`)
+  }
   if (strict && !existing) {
-    throw new Error("outputMipLevel requires an outputTexture")
+    throw new Error(`${options.outputMipLevel !== undefined ? "outputMipLevel" : "outputLayer"} requires an outputTexture`)
   }
 
+  const layerCount = existing?.layerCount ?? 1
   const reuse =
     Boolean(existing) &&
     existing.format === expected.format &&
     Math.max(1, existing.width >> outputMipLevel) === expected.width &&
     Math.max(1, existing.height >> outputMipLevel) === expected.height &&
-    (strict ? existing.mipLevelCount >= outputMipLevel + expected.encodedMipmapCount : existing.mipLevelCount === expected.mipmapCount)
+    (strict
+      ? existing.mipLevelCount >= outputMipLevel + expected.encodedMipmapCount && layerCount > outputLayer
+      : existing.mipLevelCount === expected.mipmapCount && layerCount === 1)
 
   if (strict && !reuse) {
     throw new Error(
-      `outputTexture does not fit the encode: mip level ${outputMipLevel} must be ` +
+      `outputTexture does not fit the encode: mip level ${outputMipLevel} of layer ${outputLayer} must be ` +
         `${expected.width}x${expected.height} in format ${expected.format} with at least ` +
         `${expected.encodedMipmapCount} levels below it, got a ${existing.width}x${existing.height} ` +
-        `${existing.format} texture with ${existing.mipLevelCount} levels`
+        `${existing.format} texture with ${existing.mipLevelCount} levels and ${layerCount} layers`
     )
   }
-  return { reuse, outputMipLevel }
+  return { reuse, outputMipLevel, outputLayer }
 }
 
 export function assert(condition, message) {

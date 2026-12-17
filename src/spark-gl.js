@@ -430,6 +430,43 @@ export class SparkGL {
   }
 
   /**
+   * Returns the format that `encodeTexture` would produce for the given options, without encoding anything.
+   *
+   * Use it to allocate an output texture (such as a texture array or cube map) before the first encode.
+   * Accepts the same `format`, `preferLowQuality` and `srgb` options as `encodeTexture`.
+   *
+   * @param {Object} [options]
+   * @param {string|number} [options.format="rgb"]
+   * @param {boolean} [options.preferLowQuality=false]
+   * @param {boolean} [options.srgb=false]
+   * @returns {{format: number, sparkFormat: string, srgb: boolean, blockSize: number}}
+   *          The WebGL internal format, the Spark format name, whether it is sRGB, and the bytes per 4x4 block.
+   */
+  resolveFormat(options = {}) {
+    const formatOption = options.format ?? "rgb"
+    let format
+    if (typeof formatOption === "string") {
+      format = this.#getPreferredFormat(formatOption, options.preferLowQuality)
+      if (format === undefined) {
+        throw new Error(`Unsupported format: ${formatOption}`)
+      }
+    } else {
+      format = formatOption
+      if (!this.#supportedFormats.has(format)) {
+        throw new Error(`Format not supported: ${SparkFormatName[format]}`)
+      }
+    }
+    const srgb = !!((options.srgb || options.format?.endsWith?.("srgb")) && SparkFormatIsRGB[format])
+    const glFormatPair = SparkGLFormats[format]
+    return {
+      format: glFormatPair ? (srgb ? glFormatPair[1] : glFormatPair[0]) : null,
+      sparkFormat: SparkFormatName[format],
+      srgb,
+      blockSize: SparkBlockSize[format]
+    }
+  }
+
+  /**
    * Free cached temporary resources used by encodeTexture.
    * Call this when you're done encoding textures to free up GPU memory.
    */
@@ -626,14 +663,32 @@ export class SparkGL {
     // Resolve the output texture before touching any GL state, so that a rejected
     // outputTexture leaves the context untouched. The caller passes a previous
     // encodeTexture() result object (or an equivalent description of its own texture).
-    const { reuse: reuseOutput, outputMipLevel } = resolveOutputTexture(
+    // Array and cube map textures are described by `target` (2D when omitted). A cube map has
+    // 6 layers, one per face in the order +X, -X, +Y, -Y, +Z, -Z.
+    const outputDesc = options.outputTexture
+    const outputTarget = outputDesc?.target ?? "2d"
+    if (outputDesc && outputTarget !== "2d" && outputTarget !== "2d-array" && outputTarget !== "cube") {
+      throw new Error(`Unsupported outputTexture target: ${outputTarget}`)
+    }
+    const outputLayerCount = outputTarget === "cube" ? 6 : outputTarget === "2d-array" ? (outputDesc.layerCount ?? 1) : 1
+    const outputIsLayered = outputTarget !== "2d"
+    const layerSelected = options.outputMipLevel !== undefined || options.outputLayer !== undefined
+
+    // Without outputMipLevel or outputLayer the texture is only a hint, and a layered texture
+    // can never be reused as a plain 2D result.
+    const {
+      reuse: reuseOutput,
+      outputMipLevel,
+      outputLayer
+    } = resolveOutputTexture(
       options,
-      options.outputTexture
+      outputDesc && (!outputIsLayered || layerSelected)
         ? {
-            width: options.outputTexture.width,
-            height: options.outputTexture.height,
-            mipLevelCount: options.outputTexture.mipmapCount,
-            format: options.outputTexture.format
+            width: outputDesc.width,
+            height: outputDesc.height,
+            mipLevelCount: outputDesc.mipmapCount,
+            layerCount: outputLayerCount,
+            format: outputDesc.format
           }
         : null,
       { width, height, mipmapCount, encodedMipmapCount, format: glFormat }
@@ -659,6 +714,8 @@ export class SparkGL {
       scissorTest: gl.getParameter(gl.SCISSOR_TEST),
       pixelPackBuffer: gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING),
       pixelUnpackBuffer: gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING),
+      textureBinding2DArray: gl.getParameter(gl.TEXTURE_BINDING_2D_ARRAY),
+      textureBindingCube: gl.getParameter(gl.TEXTURE_BINDING_CUBE_MAP),
       unpackFlipY: gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL),
       arrayBuffer: gl.getParameter(gl.ARRAY_BUFFER_BINDING),
       vertexArray: gl.getParameter(gl.VERTEX_ARRAY_BINDING)
@@ -754,8 +811,10 @@ export class SparkGL {
     }
 
     // Create or reuse output compressed texture (see resolveOutputTexture above).
-    const compressedTexture = reuseOutput ? options.outputTexture.texture : gl.createTexture()
-    gl.bindTexture(gl.TEXTURE_2D, compressedTexture)
+    const compressedTexture = reuseOutput ? outputDesc.texture : gl.createTexture()
+    // The GL target the results are uploaded to. A new texture is always a plain 2D texture.
+    const dstTarget = reuseOutput && outputIsLayered ? (outputTarget === "cube" ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D_ARRAY) : gl.TEXTURE_2D
+    gl.bindTexture(dstTarget, compressedTexture)
     if (!reuseOutput) {
       gl.texStorage2D(gl.TEXTURE_2D, mipmapCount, glFormat, width, height)
 
@@ -886,8 +945,14 @@ export class SparkGL {
       gl.readPixels(0, 0, mipBw, mipBh, gl.RGBA_INTEGER, blockSize === 16 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0)
 
       // Copy pixel buffer object to compressed texture at the current mip level
-      gl.bindTexture(gl.TEXTURE_2D, compressedTexture)
-      gl.compressedTexSubImage2D(gl.TEXTURE_2D, outputMipLevel + mipLevel, 0, 0, mipWidth, mipHeight, glFormat, mipSize, 0)
+      gl.bindTexture(dstTarget, compressedTexture)
+      if (dstTarget === gl.TEXTURE_2D_ARRAY) {
+        gl.compressedTexSubImage3D(dstTarget, outputMipLevel + mipLevel, 0, 0, outputLayer, mipWidth, mipHeight, 1, glFormat, mipSize, 0)
+      } else {
+        // Cube map faces are addressed by target, in layer order.
+        const faceTarget = dstTarget === gl.TEXTURE_CUBE_MAP ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + outputLayer : dstTarget
+        gl.compressedTexSubImage2D(faceTarget, outputMipLevel + mipLevel, 0, 0, mipWidth, mipHeight, glFormat, mipSize, 0)
+      }
     }
 
     // The encode loop leaves TEXTURE_BASE_LEVEL at the last mip level. Reset it so that a
@@ -909,9 +974,11 @@ export class SparkGL {
     // Restore GL state
     gl.bindFramebuffer(gl.FRAMEBUFFER, savedState.framebuffer)
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, savedState.readFramebuffer)
-    gl.bindTexture(gl.TEXTURE_2D, savedState.textureBinding)
-    gl.useProgram(savedState.program)
     gl.activeTexture(savedState.activeTexture)
+    gl.bindTexture(gl.TEXTURE_2D, savedState.textureBinding)
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, savedState.textureBinding2DArray)
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, savedState.textureBindingCube)
+    gl.useProgram(savedState.program)
     gl.viewport(savedState.viewport[0], savedState.viewport[1], savedState.viewport[2], savedState.viewport[3])
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, savedState.pixelPackBuffer)
     gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, savedState.pixelUnpackBuffer)
@@ -940,13 +1007,17 @@ export class SparkGL {
     // the number of bytes written by this call.
     const textureObject = {
       texture: compressedTexture,
-      width: reuseOutput ? options.outputTexture.width : width,
-      height: reuseOutput ? options.outputTexture.height : height,
+      width: reuseOutput ? outputDesc.width : width,
+      height: reuseOutput ? outputDesc.height : height,
       format: glFormat,
       sparkFormat: SparkFormatName[format],
       srgb,
-      mipmapCount: reuseOutput ? options.outputTexture.mipmapCount : mipmapCount,
+      mipmapCount: reuseOutput ? outputDesc.mipmapCount : mipmapCount,
       byteLength
+    }
+    if (reuseOutput && outputIsLayered) {
+      textureObject.target = outputTarget
+      textureObject.layerCount = outputLayerCount
     }
 
     return textureObject

@@ -31,6 +31,7 @@ Both classes provide the same encoding API and options with some minor differenc
 - [`encodeTexture(source, options)`](#encodetexturesource-options--promisegputexture-spark-or-promisetexture-format--sparkgl) - Load and encode an image to a compressed GPU texture
 - [`getSupportedFormats()`](#getsupportedformats--string) - Get list of supported compression formats
 - [`isFormatSupported(format)`](#isformatsupportedformat--boolean) - Check if a specific format is supported
+- [`resolveFormat(options)`](#resolveformatoptions) - Get the format `encodeTexture` would produce for the given options
 - [`freeTempResources()`](#freetempresources) - Free cached temporary GPU resources
 
 ---
@@ -175,9 +176,12 @@ Loads an image and encodes it to a compressed GPU texture.
     Whether to vertically flip the image before encoding. Default: `false`.
 
   - **`outputTexture`** (`GPUTexture` for Spark, texture description for SparkGL)
-    An existing texture to write the result into instead of allocating a new one. For Spark pass a `GPUTexture` with `COPY_DST` usage; for SparkGL pass a previous result object, or any object with the same `texture`, `width`, `height`, `mipmapCount` and `format` properties. Without `outputMipLevel` the texture is a hint: it is reused only when its width, height, mipmap count, and format match the resolved output exactly, otherwise a fresh texture is allocated and returned. Useful for real-time use cases such as encoding successive video frames. Default: `undefined`.
+    An existing texture to write the result into instead of allocating a new one. For Spark pass a `GPUTexture` with `COPY_DST` usage; for SparkGL pass a previous result object, or any object with the same `texture`, `width`, `height`, `mipmapCount` and `format` properties (plus `target` and `layerCount` for arrays and cube maps). Without `outputMipLevel` the texture is a hint: it is reused only when its width, height, mipmap count, and format match the resolved output exactly, otherwise a fresh texture is allocated and returned. Useful for real-time use cases such as encoding successive video frames. Default: `undefined`.
 
   - **`outputMipLevel`** (`number`)
+
+  - **`outputLayer`** (`number`)
+    Array layer of `outputTexture` that receives the encode, to update one element of a texture array or one face of a cube map (faces are layers 0–5 in the order +X, −X, +Y, −Y, +Z, −Z). It can be combined with `outputMipLevel`. When specified (even as `0`), `outputTexture` is required and must contain the layer and fit the encode, otherwise `encodeTexture` throws. For Spark, `outputTexture` is a 2D `GPUTexture` with several layers (a cube map is a 2D texture with 6 layers). For SparkGL, it is a description with `target: "2d-array"` and `layerCount`, or `target: "cube"`. See [Texture Arrays and Cube Maps](#texture-arrays-and-cube-maps). Default: `undefined`.
     Mip level of `outputTexture` that receives level 0 of the encode; generated mipmaps follow at the next levels and other levels are left untouched. When specified (even as `0`), `outputTexture` is required and validated: its level `outputMipLevel` must have the size of the encode, it must have room for all encoded levels, and its format must match, otherwise `encodeTexture` throws. See [Progressive Loading](#progressive-loading). Default: `undefined`.
 
 **Returns:**
@@ -224,6 +228,32 @@ Checks if a specific format is supported.
 if (spark.isFormatSupported("bc7-rgba")) {
   // Use BC7
 }
+```
+
+### `resolveFormat(options)`
+
+Returns the format `encodeTexture` would produce for the given options, without encoding anything. Use it to allocate an `outputTexture` (for example a texture array or cube map) before the first encode.
+
+**Parameters:** `format` (default `"rgb"`), `preferLowQuality` and `srgb`, as in `encodeTexture`.
+
+**Returns:** `{ format, sparkFormat, srgb, blockSize }`
+
+- `format` - WebGPU texture format string (`Spark`) or WebGL internal format enum (`SparkGL`), including the sRGB variant when requested
+- `sparkFormat` (`string`) - Spark format name, e.g. `"bc1-rgb"`
+- `srgb` (`boolean`) - Whether the sRGB variant was selected
+- `blockSize` (`number`) - Bytes per 4x4 block
+
+`Spark.resolveFormat` throws for `format: "auto"`, since that choice depends on the image contents. Use a channel mask such as `"rgb"` instead.
+
+**Example:**
+
+```js
+const { format } = spark.resolveFormat({ format: "rgb", preferLowQuality: true })
+const texture = device.createTexture({
+  size: [w, h, 32],
+  format,
+  usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+})
 ```
 
 ### `freeTempResources()`
@@ -403,3 +433,35 @@ const spark = await Spark.create(device, {
 })
 // GPU timings logged to console
 ```
+
+## Texture Arrays and Cube Maps
+
+`outputLayer` writes the encode into one layer of a texture array, or one face of a cube map, leaving the other layers untouched. The texture must be allocated by the caller, with the size, mip count and format of the encode. Different layers can be updated at any time, in any order.
+
+With Spark, pass a 2D `GPUTexture` with several layers and `COPY_DST` usage. A cube map is a 2D texture with 6 layers:
+
+```js
+const array = device.createTexture({
+  size: [1024, 1024, 8],
+  mipLevelCount: 11,
+  format: "bc7-rgba-unorm",
+  usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+})
+await spark.encodeTexture(image, { format: "bc7", mips: true, outputTexture: array, outputLayer: 3 })
+```
+
+With SparkGL, WebGL cannot query the kind of a texture, so describe it with `target` (`"2d-array"` or `"cube"`) and, for arrays, `layerCount`:
+
+```js
+const texture = gl.createTexture()
+gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture)
+gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 11, gl.COMPRESSED_RGBA_BPTC_UNORM_EXT, 1024, 1024, 8)
+const outputTexture = { texture, width: 1024, height: 1024, mipmapCount: 11, format: gl.COMPRESSED_RGBA_BPTC_UNORM_EXT, target: "2d-array", layerCount: 8 }
+await spark.encodeTexture(image, { format: "bc7", mips: true, outputTexture, outputLayer: 3 })
+
+// A cube map takes its faces as layers 0-5 (+X, -X, +Y, -Y, +Z, -Z).
+const cube = { texture: cubeTexture, width: 512, height: 512, mipmapCount: 10, format, target: "cube" }
+await spark.encodeTexture(posX, { format: "bc7", mips: true, outputTexture: cube, outputLayer: 0 })
+```
+
+Without `outputLayer`, a texture with more than one layer is never used as the output, since it cannot hold a 2D result. `outputLayer` can be combined with `outputMipLevel`, for example to load low-resolution versions of all the layers first.

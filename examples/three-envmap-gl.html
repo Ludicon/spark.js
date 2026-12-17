@@ -1,0 +1,200 @@
+<!doctype html>
+<html>
+  <!-- prettier-ignore -->
+  <head>
+    <meta charset="utf-8" />
+    <title>spark.js - Compressed environment map example using three.js (WebGL)</title>
+    <style>
+      html, body { height: 100%; margin: 0; overflow: hidden; }
+      body { background: #111; font-family: sans-serif; }
+      canvas { display: block; }
+      #info { position: fixed; top: 12px; left: 12px; padding: 8px 12px; color: #eee; background: rgba(0, 0, 0, 0.6);
+              border-radius: 4px; font-size: 13px; line-height: 1.5; white-space: pre-line; }
+    </style>
+  </head>
+
+  <body>
+    <div id="info">Loading...</div>
+    <script type="module">
+      // Bakes a lat-long environment map into a compressed cube map: each face is rendered
+      // with a shader into a 2D texture, which is then encoded into its face of the cube
+      // using the outputLayer option.
+      //
+      // Environment map: "Venice Sunset" by Greg Zaal, from https://polyhaven.com (CC0).
+      import * as THREE from "three"
+      import { OrbitControls } from "three/addons/controls/OrbitControls.js"
+      import { SparkGL } from "../src/spark-gl.js"
+
+      const ENVMAP = "./assets/venice_sunset.avif"
+      const FACE_SIZE = 1024
+      const ENCODE_OPTIONS = { format: "rgb", srgb: true }
+
+      const info = document.getElementById("info")
+
+      const faceShader = {
+        glslVersion: THREE.GLSL3,
+        vertexShader: `
+          out vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = vec4(position.xy, 0.0, 1.0);
+          }`,
+        fragmentShader: `
+          uniform sampler2D latLong;
+          uniform int face;
+          in vec2 vUv;
+          out vec4 color;
+
+          const float PI = 3.14159265359;
+
+          // Direction of a texel, following the OpenGL cube map face conventions.
+          vec3 faceDirection(int face, vec2 st) {
+            vec2 c = 2.0 * st - 1.0;
+            if (face == 0) return vec3(1.0, -c.y, -c.x);  // +X
+            if (face == 1) return vec3(-1.0, -c.y, c.x);  // -X
+            if (face == 2) return vec3(c.x, 1.0, c.y);    // +Y
+            if (face == 3) return vec3(c.x, -1.0, -c.y);  // -Y
+            if (face == 4) return vec3(c.x, -c.y, 1.0);   // +Z
+            return vec3(-c.x, -c.y, -1.0);                // -Z
+          }
+
+          void main() {
+            vec3 d = normalize(faceDirection(face, vUv));
+            d.x = -d.x; // three.js samples cube maps with x mirrored.
+            vec2 uv = vec2(atan(d.z, d.x) / (2.0 * PI) + 0.5, asin(clamp(d.y, -1.0, 1.0)) / PI + 0.5);
+            // Explicit lod, the derivatives of uv are discontinuous where atan wraps around.
+            color = textureLod(latLong, uv, 0.0);
+          }`
+      }
+
+      // Returns the compressed cube map as a WebGL texture.
+      async function bakeCubeMap(renderer, spark, latLong) {
+        const gl = renderer.getContext()
+
+        // Allocate the cube map in the format the encoder will select.
+        const { format, sparkFormat, blockSize } = spark.resolveFormat(ENCODE_OPTIONS)
+        const mipmapCount = Math.log2(FACE_SIZE) - 1 // Down to 4x4.
+
+        const texture = gl.createTexture()
+        gl.bindTexture(gl.TEXTURE_CUBE_MAP, texture)
+        gl.texStorage2D(gl.TEXTURE_CUBE_MAP, mipmapCount, format, FACE_SIZE, FACE_SIZE)
+        gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+        gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+        gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+        gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+        gl.bindTexture(gl.TEXTURE_CUBE_MAP, null)
+
+        const output = { texture, width: FACE_SIZE, height: FACE_SIZE, mipmapCount, format, target: "cube" }
+
+        // A single uncompressed 2D render target is reused for all the faces.
+        const target = new THREE.WebGLRenderTarget(FACE_SIZE, FACE_SIZE, { depthBuffer: false })
+        const material = new THREE.ShaderMaterial({ ...faceShader, uniforms: { latLong: { value: latLong }, face: { value: 0 } } })
+        const geometry = new THREE.PlaneGeometry(2, 2)
+        const scene = new THREE.Scene().add(new THREE.Mesh(geometry, material))
+        const camera = new THREE.Camera()
+
+        for (let face = 0; face < 6; face++) {
+          material.uniforms.face.value = face
+          renderer.setRenderTarget(target)
+          renderer.render(scene, camera)
+          renderer.setRenderTarget(null)
+
+          const input = { texture: renderer.properties.get(target.texture).__webglTexture, width: FACE_SIZE, height: FACE_SIZE }
+          await spark.encodeTexture(input, { ...ENCODE_OPTIONS, mips: true, outputTexture: output, outputLayer: face })
+
+          // Spark changes the GL state behind the back of three.js.
+          renderer.resetState()
+        }
+
+        // Reading a pixel back waits for the GPU, so that the bake can be timed.
+        renderer.readRenderTargetPixels(target, 0, 0, 1, 1, new Uint8Array(4))
+
+        target.dispose()
+        material.dispose()
+        geometry.dispose()
+
+        let compressedBytes = 0
+        let uncompressedBytes = 0
+        for (let level = 0; level < mipmapCount; level++) {
+          const size = FACE_SIZE >> level
+          compressedBytes += 6 * (size / 4) * (size / 4) * blockSize
+          uncompressedBytes += 6 * size * size * 4
+        }
+
+        return { texture, sparkFormat, compressedBytes, uncompressedBytes }
+      }
+
+      async function init() {
+        const renderer = new THREE.WebGLRenderer({ antialias: true })
+        renderer.setPixelRatio(window.devicePixelRatio)
+        renderer.setSize(window.innerWidth, window.innerHeight)
+        document.body.appendChild(renderer.domElement)
+
+        const spark = SparkGL.create(renderer.getContext(), { cacheTempResources: true })
+
+        // No color space conversions: the shader copies the sRGB values as they are.
+        const latLong = await new THREE.TextureLoader().loadAsync(ENVMAP)
+        latLong.colorSpace = THREE.NoColorSpace
+        latLong.generateMipmaps = false
+        latLong.minFilter = THREE.LinearFilter
+        latLong.wrapS = THREE.RepeatWrapping
+        renderer.initTexture(latLong)
+
+        const start = performance.now()
+        const cube = await bakeCubeMap(renderer, spark, latLong)
+        const bakeTime = performance.now() - start
+
+        latLong.dispose()
+        await spark.dispose()
+
+        // three.js has no API to wrap an external cube map (ExternalTexture only works with 2D
+        // and array textures), so we assign the WebGL texture to an empty CubeTexture.
+        const envMap = new THREE.CubeTexture()
+        envMap.colorSpace = THREE.SRGBColorSpace
+        renderer.properties.get(envMap).__webglTexture = cube.texture
+
+        const scene = new THREE.Scene()
+        scene.background = envMap
+
+        // Unlit materials sample the cube map directly. Physically based materials would
+        // prefilter it into an uncompressed texture first.
+        const sphere = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 64), new THREE.MeshBasicMaterial({ envMap }))
+        scene.add(sphere)
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100)
+        camera.position.set(-4, 0.6, 0)
+
+        const controls = new OrbitControls(camera, renderer.domElement)
+        controls.enableDamping = true
+        controls.enablePan = false
+        controls.minDistance = 1.5
+        controls.maxDistance = 10
+        controls.autoRotate = true
+        controls.autoRotateSpeed = 0.5
+
+        window.addEventListener("resize", () => {
+          camera.aspect = window.innerWidth / window.innerHeight
+          camera.updateProjectionMatrix()
+          renderer.setSize(window.innerWidth, window.innerHeight)
+        })
+
+        const megabytes = bytes => `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+        info.textContent =
+          `${cube.sparkFormat} cube map, ${FACE_SIZE}x${FACE_SIZE} faces with mips\n` +
+          `Memory: ${megabytes(cube.compressedBytes)} (${megabytes(cube.uncompressedBytes)} as RGBA8)\n` +
+          `Bake time: ${bakeTime.toFixed(0)} ms\n` +
+          `Drag to orbit, scroll to zoom`
+
+        renderer.setAnimationLoop(() => {
+          controls.update()
+          renderer.render(scene, camera)
+        })
+      }
+
+      init().catch(error => {
+        console.error(error)
+        info.textContent = `Failed to initialize: ${error.message}`
+      })
+    </script>
+  </body>
+</html>
