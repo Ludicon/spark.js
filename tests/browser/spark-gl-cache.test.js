@@ -772,19 +772,18 @@ test("SparkGL: resolveFormat matches the format encodeTexture produces", async (
   const spark = SparkGL.create(tracker.gl)
   const image = await makeNoiseImage(16, 16, 1)
 
-  for (const options of [
-    {},
-    { format: "rgb", preferLowQuality: true },
-    { format: "rgba" },
-    { format: "rgb", srgb: true },
-    { format: "rg" },
-    { format: "r" }
-  ]) {
+  // Every device has a format for these, so resolveFormat must not fail.
+  const required = [{}, { format: "rgb", preferLowQuality: true }, { format: "rgba" }, { format: "rgb", srgb: true }]
+  // Some devices lack these.
+  const optional = [{ format: "rg" }, { format: "r" }]
+
+  for (const options of [...required, ...optional]) {
     let resolved
     try {
       resolved = spark.resolveFormat(options)
-    } catch {
-      continue // Format not available on this device.
+    } catch (e) {
+      if (required.includes(options) || !/Unsupported format/.test(e.message)) throw e
+      continue
     }
     const result = await spark.encodeTexture(image, options)
     assert.equal(resolved.format, result.format, `format for ${JSON.stringify(options)}`)
@@ -795,3 +794,48 @@ test("SparkGL: resolveFormat matches the format encodeTexture produces", async (
   await spark.dispose()
   assert.equal(tracker.live.size, 0, `leaked GL resources: ${tracker.describe()}`)
 })
+
+// The source is a texture that the caller renders into and reuses for every face.
+for (const options of [{ format: "rgb" }, { format: "rgb", srgb: true, mips: true }]) {
+  test(`SparkGL: outputLayer encodes a reused texture source into cube faces (mips: ${!!options.mips})`, async () => {
+    const tracker = createGL()
+    const gl = tracker.gl
+    const spark = SparkGL.create(gl, { cacheTempResources: true })
+    const images = await Promise.all(Array.from({ length: 6 }, (_, i) => makeNoiseImage(64, 64, i + 1)))
+
+    const refs = []
+    for (const image of images) refs.push(await spark.encodeTexture(image, options))
+
+    const texture = gl.createTexture()
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, texture)
+    gl.texStorage2D(gl.TEXTURE_CUBE_MAP, refs[0].mipmapCount, refs[0].format, 64, 64)
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, null)
+    const output = { texture, width: 64, height: 64, mipmapCount: refs[0].mipmapCount, format: refs[0].format, target: "cube" }
+
+    const source = gl.createTexture()
+    gl.bindTexture(gl.TEXTURE_2D, source)
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 64, 64)
+
+    for (let face = 0; face < 6; face++) {
+      gl.bindTexture(gl.TEXTURE_2D, source)
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, images[face])
+      await spark.encodeTexture({ texture: source, width: 64, height: 64 }, { ...options, outputTexture: output, outputLayer: face })
+    }
+
+    for (let face = 0; face < 6; face++) {
+      for (let level = 0; level < output.mipmapCount; level++) {
+        const size = Math.max(1, 64 >> level)
+        const actual = readLayer(gl, texture, "cube", face, level, size, size)
+        const expected = readMipLevel(gl, refs[face].texture, level, size, size)
+        const diff = firstDifference(actual, expected)
+        assert.ok(!diff, `face ${face} level ${level}: ${diff}`)
+      }
+    }
+
+    for (const ref of refs) gl.deleteTexture(ref.texture)
+    gl.deleteTexture(texture)
+    gl.deleteTexture(source)
+    await spark.dispose()
+    assert.equal(tracker.live.size, 0, `leaked GL resources: ${tracker.describe()}`)
+  })
+}

@@ -567,20 +567,18 @@ test("Spark: resolveFormat matches the format encodeTexture produces", async () 
   const spark = await Spark.create(device)
   const image = await makeTestImage(16, 16)
 
-  for (const options of [
-    {},
-    { format: "rgb", preferLowQuality: true },
-    { format: "rgba" },
-    { format: "rgb", srgb: true },
-    { format: "rg" },
-    { format: "r" }
-  ]) {
-    if (!spark.getSupportedFormats().length) break
+  // Every device has a format for these, so resolveFormat must not fail.
+  const required = [{}, { format: "rgb", preferLowQuality: true }, { format: "rgba" }, { format: "rgb", srgb: true }]
+  // Some devices lack these.
+  const optional = [{ format: "rg" }, { format: "r" }]
+
+  for (const options of [...required, ...optional]) {
     let resolved
     try {
       resolved = spark.resolveFormat(options)
-    } catch {
-      continue // Format not available on this device.
+    } catch (e) {
+      if (required.includes(options) || !/Unsupported format/.test(e.message)) throw e
+      continue
     }
     const texture = await spark.encodeTexture(image, options)
     assert.equal(resolved.format, texture.format, `format for ${JSON.stringify(options)}`)
@@ -599,3 +597,49 @@ test("Spark: resolveFormat matches the format encodeTexture produces", async () 
   spark.dispose()
   device.destroy()
 })
+
+// The source is a texture that the caller renders into and reuses for every face.
+for (const options of [{ format: "rgb" }, { format: "rgb", srgb: true, mips: true }]) {
+  test(`Spark: outputLayer encodes a reused GPUTexture source into cube faces (mips: ${!!options.mips})`, async () => {
+    const device = await createDevice()
+    const images = await Promise.all(Array.from({ length: 6 }, (_, i) => makeNoiseImage(64, 64, i + 1)))
+
+    await expectNoValidationErrors(device, async () => {
+      const spark = await Spark.create(device, { cacheTempResources: true })
+      const refs = []
+      for (const image of images) refs.push(await spark.encodeTexture(image, options))
+
+      const cube = device.createTexture({
+        size: [64, 64, 6],
+        mipLevelCount: refs[0].mipLevelCount,
+        format: refs[0].format,
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+        textureBindingViewDimension: "cube"
+      })
+      const source = device.createTexture({
+        size: [64, 64],
+        format: "rgba8unorm",
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT
+      })
+
+      for (let face = 0; face < 6; face++) {
+        device.queue.copyExternalImageToTexture({ source: images[face] }, { texture: source }, [64, 64])
+        await spark.encodeTexture(source, { ...options, outputTexture: cube, outputLayer: face })
+      }
+
+      for (let face = 0; face < 6; face++) {
+        for (let level = 0; level < cube.mipLevelCount; level++) {
+          const size = Math.max(1, 64 >> level)
+          const actual = await readTexture(device, cube, size, size, level, face)
+          const expected = await readTexture(device, refs[face], size, size, level)
+          const diff = firstDifference(actual, expected)
+          assert.ok(!diff, `face ${face} level ${level}: ${diff}`)
+        }
+      }
+
+      for (const texture of [...refs, cube, source]) texture.destroy()
+      spark.dispose()
+    })
+    device.destroy()
+  })
+}
