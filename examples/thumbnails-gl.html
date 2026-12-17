@@ -1,0 +1,349 @@
+<!doctype html>
+<html>
+  <!-- prettier-ignore -->
+  <head>
+    <title>spark.js - Video thumbnails example (WebGL)</title>
+    <style>
+      body { margin: 0; font-family: sans-serif; background: #1a1a1a; }
+      canvas { display: block; }
+      #info {
+        position: absolute;
+        top: 8px;
+        left: 8px;
+        padding: 6px 10px;
+        color: #eee;
+        font-size: 13px;
+        line-height: 1.5;
+        background: rgba(0, 0, 0, 0.6);
+        border-radius: 6px;
+        pointer-events: none;
+        white-space: pre;
+      }
+      #error {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        padding: 2em;
+        max-width: 600px;
+        text-align: center;
+        background: rgba(255, 255, 255, 0.95);
+        border-radius: 10px;
+        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+      }
+    </style>
+  </head>
+
+  <body>
+    <canvas id="glCanvas"></canvas>
+    <div id="info"></div>
+    <script type="module">
+      import { SparkGL } from "@ludicon/spark.js"
+
+      // A thumbnail strip of a video. The video is sampled at evenly spaced times, so that the
+      // thumbnails cover exactly one loop of it, and each sample is downscaled and encoded
+      // into one layer of a compressed texture array. The layers are used as a ring buffer:
+      // once all of them are filled, the oldest layer is overwritten. The newest thumbnail is
+      // always shown first, and the older ones are shifted along the grid. Press space or click
+      // to pause and resume. The number of layers is fixed, and the grid adapts to the window.
+
+      const LAYER_COUNT = 32 // Number of thumbnails kept.
+      const TOP_MARGIN = 96 // Space reserved for the info box, in CSS pixels.
+      const THUMBNAIL_WIDTH = 384 // Height follows the video aspect ratio.
+      const FALLBACK_INTERVAL = 150 // Milliseconds between thumbnails if the video has no known length.
+      // Thumbnails are small and shown at their own resolution, so the low quality, low memory
+      // formats (BC1 or ETC2, whichever the device supports) are good enough.
+      const ENCODE_OPTIONS = { format: "rgb", preferLowQuality: true }
+      const GAP = 8 // Space between thumbnails, in CSS pixels.
+
+      function showError(message) {
+        const errorDiv = document.createElement("div")
+        errorDiv.id = "error"
+        errorDiv.innerHTML = `
+          <h1>Error</h1>
+          <p>${message}</p>
+        `
+        document.body.appendChild(errorDiv)
+      }
+
+      // Load a video element and wait until a frame is available.
+      function loadVideo(url) {
+        const video = document.createElement("video")
+        video.src = url
+        video.crossOrigin = "anonymous"
+        video.muted = true
+        video.loop = true
+        video.playsInline = true
+        return new Promise((resolve, reject) => {
+          video.addEventListener("loadeddata", () => resolve(video), { once: true })
+          video.addEventListener("error", () => reject(new Error("Failed to load video")), { once: true })
+          video.play().catch(reject)
+        })
+      }
+
+      function compileShader(gl, type, source) {
+        const shader = gl.createShader(type)
+        gl.shaderSource(shader, source)
+        gl.compileShader(shader)
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+          throw new Error("Shader compile error: " + gl.getShaderInfoLog(shader))
+        }
+        return shader
+      }
+
+      async function init() {
+        const canvas = document.getElementById("glCanvas")
+        const info = document.getElementById("info")
+        const gl = canvas.getContext("webgl2", {
+          antialias: false,
+          depth: false,
+          stencil: false
+        })
+
+        if (!gl) {
+          showError("WebGL2 is not supported. Please use a modern browser.")
+          return
+        }
+
+        const spark = SparkGL.create(gl, { preload: ["rgb"], cacheTempResources: true })
+
+        if (spark.getSupportedFormats().length === 0) {
+          showError("No compressed texture formats are supported on this device. Please try a different browser or device.")
+          return
+        }
+
+        const videoUrl = "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4"
+        let video
+        try {
+          video = await loadVideo(videoUrl)
+        } catch (error) {
+          showError(`Failed to load video: ${error.message}`)
+          console.error(error)
+          return
+        }
+
+        // The thumbnail size: a multiple of 4 in both dimensions, which is what block
+        // compressed formats require.
+        const thumbWidth = THUMBNAIL_WIDTH
+        const thumbHeight = Math.max(4, Math.round((thumbWidth * video.videoHeight) / video.videoWidth / 4) * 4)
+
+        // Downscale a video frame to the thumbnail size. The library encodes images at their own
+        // size, so the frame is resized beforehand.
+        async function captureThumbnail() {
+          const frame = new VideoFrame(video)
+          try {
+            return await createImageBitmap(frame, { resizeWidth: thumbWidth, resizeHeight: thumbHeight, resizeQuality: "high" })
+          } finally {
+            frame.close()
+          }
+        }
+
+        // WebGL cannot query the properties of a texture, so we describe the texture array we
+        // allocate. Its format has to be the one the encoder will select.
+        const resolved = spark.resolveFormat(ENCODE_OPTIONS)
+
+        const texture = gl.createTexture()
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture)
+        gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, resolved.format, thumbWidth, thumbHeight, LAYER_COUNT)
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+        gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+
+        const output = {
+          texture,
+          width: thumbWidth,
+          height: thumbHeight,
+          mipmapCount: 1,
+          format: resolved.format,
+          target: "2d-array",
+          layerCount: LAYER_COUNT
+        }
+
+        // The ring buffer: `count` layers are filled, the next thumbnail goes to layer `head`.
+        let paused = false
+        let head = 0
+        let count = 0
+        let encodeTime = 0
+        let bytesPerLayer = 0
+        let encoding = false
+        let lastCapture = -Infinity
+        let lastSlot = -1
+
+        // One thumbnail per slot of the video: the length of the video divided by the number of
+        // layers, so the ring buffer wraps around exactly when the video loops.
+        const slotDuration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration / LAYER_COUNT : 0
+
+        async function addThumbnail(bitmap) {
+          const start = performance.now()
+          const result = await spark.encodeTexture(bitmap, { ...ENCODE_OPTIONS, outputTexture: output, outputLayer: head })
+          encodeTime = performance.now() - start
+          bytesPerLayer = result.byteLength
+          head = (head + 1) % LAYER_COUNT
+          count = Math.min(count + 1, LAYER_COUNT)
+        }
+
+        const first = await captureThumbnail()
+        await addThumbnail(first)
+        first.close()
+
+        const vertexShaderSource = `#version 300 es
+          uniform vec4 uRect; // x, y, width, height in clip space.
+          out vec2 vTexCoord;
+
+          void main() {
+            vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+            vTexCoord = vec2(corner.x, 1.0 - corner.y);
+            gl_Position = vec4(uRect.xy + corner * uRect.zw, 0.0, 1.0);
+          }
+        `
+
+        const fragmentShaderSource = `#version 300 es
+          precision mediump float;
+          in vec2 vTexCoord;
+          out vec4 fragColor;
+
+          uniform mediump sampler2DArray uTexture;
+          uniform float uLayer;
+
+          void main() {
+            fragColor = texture(uTexture, vec3(vTexCoord, uLayer));
+          }
+        `
+
+        const program = gl.createProgram()
+        gl.attachShader(program, compileShader(gl, gl.VERTEX_SHADER, vertexShaderSource))
+        gl.attachShader(program, compileShader(gl, gl.FRAGMENT_SHADER, fragmentShaderSource))
+        gl.linkProgram(program)
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+          throw new Error("Program link error: " + gl.getProgramInfoLog(program))
+        }
+        const rectLoc = gl.getUniformLocation(program, "uRect")
+        const layerLoc = gl.getUniformLocation(program, "uLayer")
+        const textureLoc = gl.getUniformLocation(program, "uTexture")
+        const vao = gl.createVertexArray()
+
+        function resize() {
+          const dpr = window.devicePixelRatio || 1
+          // The drawing buffer is in device pixels, the canvas is displayed at the window size.
+          canvas.style.width = window.innerWidth + "px"
+          canvas.style.height = window.innerHeight + "px"
+          canvas.width = Math.round(window.innerWidth * dpr)
+          canvas.height = Math.round(window.innerHeight * dpr)
+        }
+        window.addEventListener("resize", resize)
+        resize()
+
+        function togglePause() {
+          paused = !paused
+          if (paused) video.pause()
+          else video.play().catch(console.error)
+        }
+        window.addEventListener("keydown", event => {
+          if (event.code === "Space") {
+            event.preventDefault()
+            togglePause()
+          }
+        })
+        canvas.addEventListener("click", togglePause)
+
+        function updateInfo() {
+          const compressed = bytesPerLayer * LAYER_COUNT
+          const uncompressed = thumbWidth * thumbHeight * 4 * LAYER_COUNT
+          const kb = bytes => (bytes / 1024).toFixed(0) + " KB"
+          info.textContent =
+            `${resolved.sparkFormat}, ${LAYER_COUNT} layers of ${thumbWidth}x${thumbHeight}\n` +
+            `Memory: ${kb(compressed)} (${kb(uncompressed)} as RGBA8)\n` +
+            `Encode time: ${encodeTime.toFixed(1)} ms` +
+            (slotDuration ? `, one thumbnail every ${(slotDuration * 1000).toFixed(0)} ms of video (${video.duration.toFixed(1)} s)` : "") +
+            "\n" +
+            (paused ? "Paused (space or click to resume)" : "Space or click to pause")
+        }
+
+        function render(now) {
+          // Capture a thumbnail each time the video enters a new slot (or at a fixed interval when
+          // its length is unknown), without overlapping encodes.
+          const slot = slotDuration ? Math.min(LAYER_COUNT - 1, Math.floor(video.currentTime / slotDuration)) : 0
+          const due = slotDuration ? slot !== lastSlot : now - lastCapture >= FALLBACK_INTERVAL
+          if (!paused && !encoding && due) {
+            encoding = true
+            lastCapture = now
+            lastSlot = slot
+            captureThumbnail()
+              .then(async bitmap => {
+                try {
+                  await addThumbnail(bitmap)
+                } finally {
+                  bitmap.close()
+                }
+              })
+              .catch(error => console.error("Failed to encode thumbnail:", error))
+              .finally(() => (encoding = false))
+          }
+
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+          gl.viewport(0, 0, canvas.width, canvas.height)
+          gl.clearColor(0.1, 0.1, 0.1, 1.0)
+          gl.clear(gl.COLOR_BUFFER_BIT)
+
+          gl.useProgram(program)
+          gl.bindVertexArray(vao)
+          gl.activeTexture(gl.TEXTURE0)
+          gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture)
+          gl.uniform1i(textureLoc, 0)
+
+          // Lay the thumbnails out in a grid, from the top left. Use the number of
+          // columns that gives the largest tiles that fit the window, at one texel per device
+          // pixel at most.
+          const dpr = canvas.width / window.innerWidth
+          const gap = Math.round(GAP * dpr)
+          const top = Math.round(TOP_MARGIN * dpr)
+          const availW = canvas.width - 2 * gap
+          const availH = canvas.height - top - gap
+          let columns = 1
+          let scale = 0
+          for (let c = 1; c <= LAYER_COUNT; c++) {
+            const r = Math.ceil(LAYER_COUNT / c)
+            const fit = Math.min(1, (availW - (c - 1) * gap) / (c * thumbWidth), (availH - (r - 1) * gap) / (r * thumbHeight))
+            if (fit > scale) {
+              scale = fit
+              columns = c
+            }
+          }
+          const tileW = Math.max(1, Math.floor(thumbWidth * scale))
+          const tileH = Math.max(1, Math.floor(thumbHeight * scale))
+          const rows = Math.ceil(LAYER_COUNT / columns)
+          const gridW = columns * (tileW + gap) - gap
+          const gridH = rows * (tileH + gap) - gap
+          const originX = Math.floor((canvas.width - gridW) / 2)
+          const originY = top + Math.max(0, Math.floor((canvas.height - top - gridH) / 2))
+
+          // The newest thumbnail goes first, the older ones follow. The layer written last is
+          // the one before `head`.
+          for (let i = 0; i < count; i++) {
+            const layer = (head - 1 - i + LAYER_COUNT) % LAYER_COUNT
+            const px = originX + (i % columns) * (tileW + gap)
+            const py = originY + Math.floor(i / columns) * (tileH + gap)
+
+            // Pixel rectangle (top-left origin) to clip space.
+            const x = (px / canvas.width) * 2 - 1
+            const y = 1 - ((py + tileH) / canvas.height) * 2
+            gl.uniform4f(rectLoc, x, y, (tileW / canvas.width) * 2, (tileH / canvas.height) * 2)
+            gl.uniform1f(layerLoc, layer)
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+          }
+
+          updateInfo()
+          requestAnimationFrame(render)
+        }
+
+        requestAnimationFrame(render)
+      }
+
+      init().catch(error => {
+        console.error("Initialization error:", error)
+        showError(`Initialization failed: ${error.message}`)
+      })
+    </script>
+  </body>
+</html>
