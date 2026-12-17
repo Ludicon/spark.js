@@ -60,6 +60,8 @@ export default defineConfig({
         thumbnails: resolve(__dirname, "examples/thumbnails.html"),
         "video-gl": resolve(__dirname, "examples/video-gl.html"),
         "thumbnails-gl": resolve(__dirname, "examples/thumbnails-gl.html"),
+        "three-envmap-gl": resolve(__dirname, "examples/three-envmap-gl.html"),
+        "three-envmap": resolve(__dirname, "examples/three-envmap.html"),
         realtime: resolve(__dirname, "examples/realtime.html"),
         "realtime-gl": resolve(__dirname, "examples/realtime-gl.html"),
         unaligned: resolve(__dirname, "examples/unaligned.html"),

@@ -1,0 +1,241 @@
+<!doctype html>
+<html>
+  <!-- prettier-ignore -->
+  <head>
+    <meta charset="utf-8" />
+    <title>spark.js - Compressed environment map example using three.js (WebGPU)</title>
+    <style>
+      html, body { height: 100%; margin: 0; overflow: hidden; }
+      body { background: #111; font-family: sans-serif; }
+      canvas { display: block; }
+      #info { position: fixed; top: 12px; left: 12px; padding: 8px 12px; color: #eee; background: rgba(0, 0, 0, 0.6);
+              border-radius: 4px; font-size: 13px; line-height: 1.5; white-space: pre-line; }
+    </style>
+  </head>
+
+  <body>
+    <div id="info">Loading...</div>
+    <script type="module">
+      // Bakes a lat-long environment map into a compressed cube map: each face is rendered
+      // with a shader into a 2D texture, which is then encoded into its face of the cube
+      // using the outputLayer option.
+      //
+      // Environment map: "Venice Sunset" by Greg Zaal, from https://polyhaven.com (CC0).
+      import * as THREE from "three/webgpu"
+      import { OrbitControls } from "three/addons/controls/OrbitControls.js"
+      import { Spark } from "@ludicon/spark.js"
+
+      const ENVMAP = "./assets/venice_sunset.avif"
+      const FACE_SIZE = 1024
+      const ENCODE_OPTIONS = { format: "rgb", srgb: true }
+
+      const info = document.getElementById("info")
+
+      // Renders one face of the cube map from the lat-long image with a full screen triangle.
+      const faceShader = `
+        @group(0) @binding(0) var latLong: texture_2d<f32>;
+        @group(0) @binding(1) var latLongSampler: sampler;
+        @group(0) @binding(2) var<uniform> face: u32;
+
+        const PI = 3.14159265359;
+
+        @vertex
+        fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+          return vec4f(f32((index << 1u) & 2u) * 2.0 - 1.0, f32(index & 2u) * 2.0 - 1.0, 0.0, 1.0);
+        }
+
+        // Direction of a texel, following the cube map face conventions.
+        fn faceDirection(st: vec2f) -> vec3f {
+          let c = 2.0 * st - 1.0;
+          switch face {
+            case 0u: { return vec3f(1.0, -c.y, -c.x); }  // +X
+            case 1u: { return vec3f(-1.0, -c.y, c.x); }  // -X
+            case 2u: { return vec3f(c.x, 1.0, c.y); }    // +Y
+            case 3u: { return vec3f(c.x, -1.0, -c.y); }  // -Y
+            case 4u: { return vec3f(c.x, -c.y, 1.0); }   // +Z
+            default: { return vec3f(-c.x, -c.y, -1.0); } // -Z
+          }
+        }
+
+        @fragment
+        fn fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
+          var d = normalize(faceDirection(position.xy / ${FACE_SIZE}.0));
+          d.x = -d.x; // three.js samples cube maps with x mirrored.
+          let uv = vec2f(atan2(d.z, d.x) / (2.0 * PI) + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI);
+          // Explicit lod, the derivatives of uv are discontinuous where atan wraps around.
+          return textureSampleLevel(latLong, latLongSampler, uv, 0.0);
+        }
+      `
+
+      // No color space conversions: the sRGB values are copied as they are.
+      async function loadTexture(device, url) {
+        const response = await fetch(url)
+        if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`)
+        const image = await createImageBitmap(await response.blob(), { colorSpaceConversion: "none" })
+        const texture = device.createTexture({
+          size: [image.width, image.height],
+          format: "rgba8unorm",
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT
+        })
+        device.queue.copyExternalImageToTexture({ source: image }, { texture }, [image.width, image.height])
+        image.close()
+        return texture
+      }
+
+      // Returns the compressed cube map as a GPUTexture.
+      async function bakeCubeMap(device, spark, latLong) {
+        // Allocate the cube map in the format the encoder will select.
+        const { format, sparkFormat, blockSize } = spark.resolveFormat(ENCODE_OPTIONS)
+        const mipmapCount = Math.log2(FACE_SIZE) - 1 // Down to 4x4.
+
+        const texture = device.createTexture({
+          size: [FACE_SIZE, FACE_SIZE, 6],
+          mipLevelCount: mipmapCount,
+          format,
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+          textureBindingViewDimension: "cube" // Only needed in compatibility mode.
+        })
+
+        // A single uncompressed 2D render target is reused for all the faces.
+        const target = device.createTexture({
+          size: [FACE_SIZE, FACE_SIZE],
+          format: "rgba8unorm",
+          usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC
+        })
+
+        const module = device.createShaderModule({ code: faceShader })
+        const pipeline = device.createRenderPipeline({
+          layout: "auto",
+          vertex: { module },
+          fragment: { module, targets: [{ format: target.format }] }
+        })
+        const uniforms = device.createBuffer({ size: 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
+        const bindGroup = device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: latLong.createView() },
+            { binding: 1, resource: device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat" }) },
+            { binding: 2, resource: { buffer: uniforms } }
+          ]
+        })
+
+        for (let face = 0; face < 6; face++) {
+          device.queue.writeBuffer(uniforms, 0, new Uint32Array([face]))
+
+          const encoder = device.createCommandEncoder()
+          const pass = encoder.beginRenderPass({
+            colorAttachments: [{ view: target.createView(), loadOp: "clear", storeOp: "store" }]
+          })
+          pass.setPipeline(pipeline)
+          pass.setBindGroup(0, bindGroup)
+          pass.draw(3)
+          pass.end()
+          device.queue.submit([encoder.finish()])
+
+          // Box filtered mips: the sharpening of the default filter is not meant for cube maps,
+          // whose faces are filtered one at a time.
+          await spark.encodeTexture(target, {
+            ...ENCODE_OPTIONS,
+            mips: true,
+            mipmapFilter: "box",
+            outputTexture: texture,
+            outputLayer: face
+          })
+        }
+
+        // Wait for the GPU, so that the bake can be timed.
+        await device.queue.onSubmittedWorkDone()
+
+        target.destroy()
+        uniforms.destroy()
+
+        let compressedBytes = 0
+        let uncompressedBytes = 0
+        for (let level = 0; level < mipmapCount; level++) {
+          const size = FACE_SIZE >> level
+          compressedBytes += 6 * (size / 4) * (size / 4) * blockSize
+          uncompressedBytes += 6 * size * size * 4
+        }
+
+        return { texture, sparkFormat, compressedBytes, uncompressedBytes }
+      }
+
+      async function init() {
+        if (!navigator.gpu) {
+          throw new Error("WebGPU is not supported. Please use a recent version of Chrome, Edge or Safari.")
+        }
+        const adapter = await navigator.gpu.requestAdapter()
+        if (!adapter) {
+          throw new Error("No appropriate GPUAdapter found.")
+        }
+        const device = await adapter.requestDevice({ requiredFeatures: Spark.getRequiredFeatures(adapter) })
+
+        const renderer = new THREE.WebGPURenderer({ device, antialias: true })
+        await renderer.init()
+        renderer.setPixelRatio(window.devicePixelRatio)
+        renderer.setSize(window.innerWidth, window.innerHeight)
+        document.body.appendChild(renderer.domElement)
+
+        const spark = await Spark.create(device, { cacheTempResources: true })
+
+        const latLong = await loadTexture(device, ENVMAP)
+
+        const start = performance.now()
+        const cube = await bakeCubeMap(device, spark, latLong)
+        const bakeTime = performance.now() - start
+
+        latLong.destroy()
+        spark.dispose()
+
+        // ExternalTexture creates a 2D texture, so to wrap a cube map we mark a CubeTexture as
+        // external instead.
+        const envMap = new THREE.CubeTexture()
+        envMap.isExternalTexture = true
+        envMap.sourceTexture = cube.texture
+        envMap.colorSpace = THREE.SRGBColorSpace
+
+        const scene = new THREE.Scene()
+        scene.background = envMap
+
+        // Unlit materials sample the cube map directly. Physically based materials would
+        // prefilter it into an uncompressed texture first.
+        const sphere = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 64), new THREE.MeshBasicMaterial({ envMap }))
+        scene.add(sphere)
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100)
+        camera.position.set(-4, 0.6, 0)
+
+        const controls = new OrbitControls(camera, renderer.domElement)
+        controls.enableDamping = true
+        controls.enablePan = false
+        controls.minDistance = 1.5
+        controls.maxDistance = 10
+        controls.autoRotate = true
+        controls.autoRotateSpeed = 0.5
+
+        window.addEventListener("resize", () => {
+          camera.aspect = window.innerWidth / window.innerHeight
+          camera.updateProjectionMatrix()
+          renderer.setSize(window.innerWidth, window.innerHeight)
+        })
+
+        const megabytes = bytes => `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+        info.textContent =
+          `${cube.sparkFormat} cube map, ${FACE_SIZE}x${FACE_SIZE} faces with mips\n` +
+          `Memory: ${megabytes(cube.compressedBytes)} (${megabytes(cube.uncompressedBytes)} as RGBA8)\n` +
+          `Bake time: ${bakeTime.toFixed(0)} ms\n` +
+          `Drag to orbit, scroll to zoom`
+
+        renderer.setAnimationLoop(() => {
+          controls.update()
+          renderer.render(scene, camera)
+        })
+      }
+
+      init().catch(error => {
+        console.error(error)
+        info.textContent = `Failed to initialize: ${error.message}`
+      })
+    </script>
+  </body>
+</html>
