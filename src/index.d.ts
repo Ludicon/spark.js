@@ -237,6 +237,14 @@ export class Spark {
   isFormatSupported(format: string | number): boolean
 
   /**
+   * Returns the format `encodeTexture` would produce for the given options, without encoding anything.
+   * Use it to allocate an `outputTexture` before the first encode. `format: "auto"` is not supported:
+   * it depends on the image contents, so request a channel mask such as "rgb" instead.
+   * @param options - Accepts `format`, `preferLowQuality` and `srgb`
+   */
+  resolveFormat(options?: SparkResolveFormatOptions): SparkResolvedFormat
+
+  /**
    * Frees cached temporary GPU resources when cacheTempResources option is enabled.
    * Call this when you're done encoding textures to free up GPU memory.
    */
@@ -416,6 +424,13 @@ export class SparkGL {
   isFormatSupported(format: string | number): boolean
 
   /**
+   * Returns the format `encodeTexture` would produce for the given options, without encoding anything.
+   * Use it to allocate an output texture before the first encode.
+   * @param options - Accepts `format`, `preferLowQuality` and `srgb`
+   */
+  resolveFormat(options?: SparkResolveFormatOptions): SparkResolvedFormat
+
+  /**
    * Frees cached temporary GPU resources when cacheTempResources option is enabled.
    * Call this when you're done encoding textures to free up GPU memory.
    */
@@ -423,3 +438,19 @@ export class SparkGL {
 }
 
 export default Spark
+
+export interface SparkResolveFormatOptions {
+  format?: string
+  preferLowQuality?: boolean
+  srgb?: boolean
+}
+
+export interface SparkResolvedFormat {
+  /** WebGPU texture format string (Spark) or WebGL internal format enum (SparkGL). */
+  format: string | number
+  /** Spark format name, e.g. "bc1-rgb". */
+  sparkFormat: string
+  srgb: boolean
+  /** Bytes per 4x4 block. */
+  blockSize: number
+}

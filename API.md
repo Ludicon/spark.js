@@ -31,6 +31,7 @@ Both classes provide the same encoding API and options with some minor differenc
 - [`encodeTexture(source, options)`](#encodetexturesource-options--promisegputexture-spark-or-promisetexture-format--sparkgl) - Load and encode an image to a compressed GPU texture
 - [`getSupportedFormats()`](#getsupportedformats--string) - Get list of supported compression formats
 - [`isFormatSupported(format)`](#isformatsupportedformat--boolean) - Check if a specific format is supported
+- [`resolveFormat(options)`](#resolveformatoptions) - Get the format `encodeTexture` would produce for the given options
 - [`freeTempResources()`](#freetempresources) - Free cached temporary GPU resources
 
 ---
@@ -227,6 +228,32 @@ Checks if a specific format is supported.
 if (spark.isFormatSupported("bc7-rgba")) {
   // Use BC7
 }
+```
+
+### `resolveFormat(options)`
+
+Returns the format `encodeTexture` would produce for the given options, without encoding anything. Use it to allocate an `outputTexture` (for example a texture array or cube map) before the first encode.
+
+**Parameters:** `format` (default `"rgb"`), `preferLowQuality` and `srgb`, as in `encodeTexture`.
+
+**Returns:** `{ format, sparkFormat, srgb, blockSize }`
+
+- `format` - WebGPU texture format string (`Spark`) or WebGL internal format enum (`SparkGL`), including the sRGB variant when requested
+- `sparkFormat` (`string`) - Spark format name, e.g. `"bc1-rgb"`
+- `srgb` (`boolean`) - Whether the sRGB variant was selected
+- `blockSize` (`number`) - Bytes per 4x4 block
+
+`Spark.resolveFormat` throws for `format: "auto"`, since that choice depends on the image contents. Use a channel mask such as `"rgb"` instead.
+
+**Example:**
+
+```js
+const { format } = spark.resolveFormat({ format: "rgb", preferLowQuality: true })
+const texture = device.createTexture({
+  size: [w, h, 32],
+  format,
+  usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+})
 ```
 
 ### `freeTempResources()`

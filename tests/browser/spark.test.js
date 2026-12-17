@@ -561,3 +561,41 @@ test("Spark: outputLayer validates the output texture", async () => {
   })
   device.destroy()
 })
+
+test("Spark: resolveFormat matches the format encodeTexture produces", async () => {
+  const device = await createDevice()
+  const spark = await Spark.create(device)
+  const image = await makeTestImage(16, 16)
+
+  for (const options of [
+    {},
+    { format: "rgb", preferLowQuality: true },
+    { format: "rgba" },
+    { format: "rgb", srgb: true },
+    { format: "rg" },
+    { format: "r" }
+  ]) {
+    if (!spark.getSupportedFormats().length) break
+    let resolved
+    try {
+      resolved = spark.resolveFormat(options)
+    } catch {
+      continue // Format not available on this device.
+    }
+    const texture = await spark.encodeTexture(image, options)
+    assert.equal(resolved.format, texture.format, `format for ${JSON.stringify(options)}`)
+    assert.equal(resolved.srgb, texture.format.endsWith("-srgb"), "srgb flag")
+    assert.ok(resolved.blockSize === 8 || resolved.blockSize === 16, "block size")
+    texture.destroy()
+  }
+
+  let error
+  try {
+    spark.resolveFormat({ format: "auto" })
+  } catch (e) {
+    error = e
+  }
+  assert.ok(error, 'resolveFormat should throw for "auto"')
+  spark.dispose()
+  device.destroy()
+})

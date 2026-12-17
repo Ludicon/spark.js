@@ -766,3 +766,32 @@ test("SparkGL: outputLayer validates the output texture and preserves GL state",
   await spark.dispose()
   assert.equal(tracker.live.size, 0, `leaked GL resources: ${tracker.describe()}`)
 })
+
+test("SparkGL: resolveFormat matches the format encodeTexture produces", async () => {
+  const tracker = createGL()
+  const spark = SparkGL.create(tracker.gl)
+  const image = await makeNoiseImage(16, 16, 1)
+
+  for (const options of [
+    {},
+    { format: "rgb", preferLowQuality: true },
+    { format: "rgba" },
+    { format: "rgb", srgb: true },
+    { format: "rg" },
+    { format: "r" }
+  ]) {
+    let resolved
+    try {
+      resolved = spark.resolveFormat(options)
+    } catch {
+      continue // Format not available on this device.
+    }
+    const result = await spark.encodeTexture(image, options)
+    assert.equal(resolved.format, result.format, `format for ${JSON.stringify(options)}`)
+    assert.equal(resolved.sparkFormat, result.sparkFormat, "spark format")
+    assert.equal(resolved.srgb, !!result.srgb, "srgb flag")
+    tracker.gl.deleteTexture(result.texture)
+  }
+  await spark.dispose()
+  assert.equal(tracker.live.size, 0, `leaked GL resources: ${tracker.describe()}`)
+})

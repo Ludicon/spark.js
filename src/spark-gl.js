@@ -430,6 +430,43 @@ export class SparkGL {
   }
 
   /**
+   * Returns the format that `encodeTexture` would produce for the given options, without encoding anything.
+   *
+   * Use it to allocate an output texture (such as a texture array or cube map) before the first encode.
+   * Accepts the same `format`, `preferLowQuality` and `srgb` options as `encodeTexture`.
+   *
+   * @param {Object} [options]
+   * @param {string|number} [options.format="rgb"]
+   * @param {boolean} [options.preferLowQuality=false]
+   * @param {boolean} [options.srgb=false]
+   * @returns {{format: number, sparkFormat: string, srgb: boolean, blockSize: number}}
+   *          The WebGL internal format, the Spark format name, whether it is sRGB, and the bytes per 4x4 block.
+   */
+  resolveFormat(options = {}) {
+    const formatOption = options.format ?? "rgb"
+    let format
+    if (typeof formatOption === "string") {
+      format = this.#getPreferredFormat(formatOption, options.preferLowQuality)
+      if (format === undefined) {
+        throw new Error(`Unsupported format: ${formatOption}`)
+      }
+    } else {
+      format = formatOption
+      if (!this.#supportedFormats.has(format)) {
+        throw new Error(`Format not supported: ${SparkFormatName[format]}`)
+      }
+    }
+    const srgb = !!((options.srgb || options.format?.endsWith?.("srgb")) && SparkFormatIsRGB[format])
+    const glFormatPair = SparkGLFormats[format]
+    return {
+      format: glFormatPair ? (srgb ? glFormatPair[1] : glFormatPair[0]) : null,
+      sparkFormat: SparkFormatName[format],
+      srgb,
+      blockSize: SparkBlockSize[format]
+    }
+  }
+
+  /**
    * Free cached temporary resources used by encodeTexture.
    * Call this when you're done encoding textures to free up GPU memory.
    */
