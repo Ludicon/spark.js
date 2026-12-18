@@ -94,7 +94,7 @@ To run examples locally with hot reload:
 npm run dev
 ```
 
-This will open `http://localhost:5174/examples/index.thml` where you can browse the examples.
+This will open `http://localhost:5174/examples/index.html` where you can browse the examples.
 
 > [!NOTE]
 > Browsers treat http://localhost as a secure context, so HTTPS is not required when testing locally on the same machine. However, to access the dev server from another device you must enable HTTPS for WebGPU features to work.
