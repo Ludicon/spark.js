@@ -73,16 +73,7 @@ npm run build
 npm run watch
 ```
 
-### Tests
-
-Tests run in headless Chromium, since the encoders need a real WebGL2/WebGPU context. Chromium is downloaded once with Playwright:
-
-```bash
-npx playwright install chromium
-npm test
-```
-
-To debug a test in a regular browser, run `npm run serve` and open `http://localhost:5173/tests/harness.html`.
+For the tests and other notes for contributors, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Examples
 
