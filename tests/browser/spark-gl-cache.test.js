@@ -1,5 +1,5 @@
 import { SparkGL } from "../../src/index.js"
-import { test, assert, skip, isSoftwareGL, makeSolidImage, makeNoiseImage, firstDifference } from "../harness.js"
+import { test, assert, skip, isSoftwareGL, makeSolidImage, makeNoiseImage, firstDifference, makePixelImage, boxNextLevel } from "../harness.js"
 import { trackGL } from "../gl-tracker.js"
 
 function createGL() {
@@ -841,17 +841,6 @@ for (const options of [{ format: "rgb" }, { format: "rgb", srgb: true, mips: tru
   })
 }
 
-// An image whose texels are given by pixel(x, y) => [r, g, b, a].
-async function makePixelImage(width, height, pixel) {
-  const canvas = new OffscreenCanvas(width, height)
-  const data = canvas.getContext("2d").createImageData(width, height)
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) data.data.set(pixel(x, y), (y * width + x) * 4)
-  }
-  canvas.getContext("2d").putImageData(data, 0, 0)
-  return createImageBitmap(canvas)
-}
-
 const srgbToLinearValue = v => {
   const c = v / 255
   return 255 * (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4))
@@ -979,29 +968,6 @@ test("SparkGL: mipsAlphaScale applies a different scale to each mip level", asyn
   await spark.dispose()
   assert.equal(tracker.live.size, 0, `leaked GL resources: ${tracker.describe()}`)
 })
-
-// The next level of a single channel image (values in [0, 1]) with an exact box filter, where every texel
-// is the average of the area of the source that it covers.
-function boxNextLevel(values, width, height) {
-  const w = Math.max(1, Math.floor(width / 2))
-  const h = Math.max(1, Math.floor(height / 2))
-  const overlap = (i, src, dst, k) => Math.max(0, Math.min((k + 1) * dst, (i + 1) * src) - Math.max(k * dst, i * src)) / src
-  const result = new Float64Array(w * h)
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      let sum = 0
-      for (let j = 0; j < height; j++) {
-        const wy = overlap(y, height, h, j)
-        if (wy === 0) continue
-        for (let i = 0; i < width; i++) {
-          sum += wy * overlap(x, width, w, i) * values[j * width + i]
-        }
-      }
-      result[y * w + x] = sum
-    }
-  }
-  return result
-}
 
 for (const mipmapFilter of [undefined, "box", "magic"]) {
   test(`SparkGL: mipmaps of non power of two images use an exact box filter (${mipmapFilter ?? "default"})`, async () => {
