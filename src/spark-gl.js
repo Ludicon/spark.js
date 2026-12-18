@@ -700,6 +700,8 @@ export class SparkGL {
     this.#time(timingLabel)
 
     // Save GL state at the very beginning to restore later (to avoid interfering with three.js or other renderers)
+    // The enable flags are read with isEnabled: unlike getParameter, which in Chrome is a synchronous
+    // round trip that waits for all the queued GPU work, isEnabled is answered from client side state.
     const savedState = {
       program: gl.getParameter(gl.CURRENT_PROGRAM),
       activeTexture: gl.getParameter(gl.ACTIVE_TEXTURE),
@@ -707,11 +709,11 @@ export class SparkGL {
       framebuffer: gl.getParameter(gl.FRAMEBUFFER_BINDING),
       readFramebuffer: gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),
       viewport: gl.getParameter(gl.VIEWPORT),
-      blend: gl.getParameter(gl.BLEND),
-      depthTest: gl.getParameter(gl.DEPTH_TEST),
-      stencilTest: gl.getParameter(gl.STENCIL_TEST),
-      cullFace: gl.getParameter(gl.CULL_FACE),
-      scissorTest: gl.getParameter(gl.SCISSOR_TEST),
+      blend: gl.isEnabled(gl.BLEND),
+      depthTest: gl.isEnabled(gl.DEPTH_TEST),
+      stencilTest: gl.isEnabled(gl.STENCIL_TEST),
+      cullFace: gl.isEnabled(gl.CULL_FACE),
+      scissorTest: gl.isEnabled(gl.SCISSOR_TEST),
       pixelPackBuffer: gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING),
       pixelUnpackBuffer: gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING),
       textureBinding2DArray: gl.getParameter(gl.TEXTURE_BINDING_2D_ARRAY),
