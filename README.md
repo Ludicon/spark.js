@@ -136,6 +136,9 @@ Load an image and encode it to a compressed GPU texture.
   - **`mipmapFilter`** (`string`)
     The filter to use for mipmap generation. Can be `"box"` for a simple box filter, or `"sharp"` for a higher-quality 4-tap filter with sharpening properties. Default: `"sharp"`.
 
+  - **`wrap`** (`string`)
+    How the mipmap filter treats the edges of the image: `"clamp"` (repeat the edge texels), `"repeat"` (tile the image) or `"mirror"` (tile the image, mirroring every other copy). Use `"repeat"` for tiling textures so that the mips stay seamless. Only the `"sharp"` filter reads past the edges, so this has no effect on `"box"`. In `SparkGL` this also sets the wrap mode of the texture that it creates. `Spark` never touches the sampler of your texture, so you have to use a matching sampler. Default: `"clamp"`.
+
   - **`mipsAlphaScale`** (`number[]`)
     Optional array of alpha scale values to apply to each generated mipmap level. The array should contain one value per mipmap level (starting with mip level 1, since level 0 is the base image). Each value multiplies the alpha channel of the corresponding mipmap level. Values greater than 1.0 increase opacity, while values less than 1.0 increase transparency. This is useful for techniques like alpha-tested mipmaps where you want to compensate for alpha loss at lower mip levels. If the array is shorter than the number of mipmap levels, the last value is used for remaining levels. Only applies when `mips` is `true`. Default: `undefined` (no scaling applied).
 

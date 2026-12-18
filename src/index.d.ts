@@ -110,6 +110,17 @@ export interface SparkEncodeOptions {
   mipmapFilter?: "box" | "sharp"
 
   /**
+   * How the mipmap filter treats the edges of the image. Only the "sharp" filter reads past the edges.
+   * - "clamp" - Repeat the edge texels
+   * - "repeat" - Tile the image, which keeps the mips of tiling textures seamless
+   * - "mirror" - Tile the image, mirroring every other copy
+   *
+   * SparkGL also uses it as the wrap mode of the texture that it creates.
+   * @default "clamp"
+   */
+  wrap?: "clamp" | "repeat" | "mirror"
+
+  /**
    * Optional array of alpha scale values to apply to each generated mipmap level.
    * The array should contain one value per mipmap level (starting with mip level 1).
    * Each value multiplies the alpha channel of the corresponding mipmap level.

@@ -283,6 +283,7 @@ class Spark {
   #detectChannelCountPipeline
 
   #defaultSampler
+  #wrapSamplers // Samplers used by the sharp mipmap filter, indexed by wrap mode.
   #uniformBuffer
   #uniformSlotStride = 256
   #querySet
@@ -577,6 +578,9 @@ class Spark {
    *        The filter to use for mipmap generation. Can be "box" for a simple box filter,
    *        or "sharp" for a higher-quality 4-tap filter with sharpening properties.
    *
+   * @param {string} [options.wrap="clamp"]
+   *        How the "sharp" mipmap filter treats the edges of the image: "clamp", "repeat" or "mirror".
+   *
    * @param {number[]} [options.mipsAlphaScale]
    *        Optional array of alpha scale values to apply to each generated mipmap level.
    *        The array should contain one value per mipmap level (starting with mip level 1,
@@ -849,7 +853,17 @@ class Spark {
     }
 
     if (generateMipmaps) {
-      this.#generateMipmaps(commandEncoder, inputTexture, encodedMipmapCount, width, height, colorMode, options.mipsAlphaScale, options.mipmapFilter)
+      this.#generateMipmaps(
+        commandEncoder,
+        inputTexture,
+        encodedMipmapCount,
+        width,
+        height,
+        colorMode,
+        options.mipsAlphaScale,
+        options.mipmapFilter,
+        options.wrap
+      )
     }
 
     commandEncoder.popDebugGroup?.()
@@ -1061,6 +1075,11 @@ class Spark {
       magFilter: "linear",
       minFilter: "linear"
     })
+    this.#wrapSamplers = {
+      clamp: this.#defaultSampler,
+      repeat: this.#device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" }),
+      mirror: this.#device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "mirror-repeat", addressModeV: "mirror-repeat" })
+    }
 
     // Create uniform buffer for the mipmap shader.
     // 256 unless the caller requested a smaller minUniformBufferOffsetAlignment for the device.
@@ -1611,7 +1630,7 @@ class Spark {
     pass.end()
   }
 
-  #generateMipmaps(encoder, texture, mipmapCount, width, height, colorMode, mipsAlphaScale, mipmapFilter) {
+  #generateMipmaps(encoder, texture, mipmapCount, width, height, colorMode, mipsAlphaScale, mipmapFilter, wrap) {
     // Each destination level gets its own uniform slot so all levels can be recorded up front.
     // Without per-level alpha scaling every level shares slot 0.
     const hasAlphaScale = mipsAlphaScale != undefined && mipsAlphaScale.length > 0
@@ -1643,20 +1662,22 @@ class Spark {
       const useSharp = mipmapFilter !== "box" && (colorMode & ColorMode.Alpha) == 0 && isPowerOfTwo(width) && isPowerOfTwo(height)
       const pipeline = useSharp ? this.#sharpMipmapPipeline : this.#mipmapPipeline
       const layout = pipeline.getBindGroupLayout(0)
+      // Only the sharp filter reads outside of the texture, using the address mode of the sampler.
+      const sampler = this.#wrapSamplers[wrap] ?? this.#wrapSamplers.clamp
 
       pass.setPipeline(pipeline)
 
       for (let level = 1; level < mipmapCount; level++) {
         w = Math.max(1, Math.floor(w / 2))
         h = Math.max(1, Math.floor(h / 2))
-        this.#generateMipLevel(pass, layout, texture, level - 1, level, w, h, colorMode, slotForLevel(level))
+        this.#generateMipLevel(pass, layout, sampler, texture, level - 1, level, w, h, colorMode, slotForLevel(level))
       }
 
       pass.end()
     }
   }
 
-  #generateMipLevel(pass, layout, texture, srcLevel, dstLevel, width, height, colorMode, slot) {
+  #generateMipLevel(pass, layout, sampler, texture, srcLevel, dstLevel, width, height, colorMode, slot) {
     const bindGroup = this.#device.createBindGroup({
       layout: layout,
       entries: [
@@ -1681,7 +1702,7 @@ class Spark {
         },
         {
           binding: 2,
-          resource: this.#defaultSampler
+          resource: sampler
         },
         this.#uniformBinding(slot)
       ]
