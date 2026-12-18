@@ -979,3 +979,65 @@ test("SparkGL: mipsAlphaScale applies a different scale to each mip level", asyn
   await spark.dispose()
   assert.equal(tracker.live.size, 0, `leaked GL resources: ${tracker.describe()}`)
 })
+
+// The next level of a single channel image (values in [0, 1]) with an exact box filter, where every texel
+// is the average of the area of the source that it covers.
+function boxNextLevel(values, width, height) {
+  const w = Math.max(1, Math.floor(width / 2))
+  const h = Math.max(1, Math.floor(height / 2))
+  const overlap = (i, src, dst, k) => Math.max(0, Math.min((k + 1) * dst, (i + 1) * src) - Math.max(k * dst, i * src)) / src
+  const result = new Float64Array(w * h)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let sum = 0
+      for (let j = 0; j < height; j++) {
+        const wy = overlap(y, height, h, j)
+        if (wy === 0) continue
+        for (let i = 0; i < width; i++) {
+          sum += wy * overlap(x, width, w, i) * values[j * width + i]
+        }
+      }
+      result[y * w + x] = sum
+    }
+  }
+  return result
+}
+
+for (const mipmapFilter of [undefined, "box", "magic"]) {
+  test(`SparkGL: mipmaps of non power of two images use an exact box filter (${mipmapFilter ?? "default"})`, async () => {
+    const tracker = createGL()
+    const gl = tracker.gl
+    const spark = SparkGL.create(gl)
+
+    // A white column and a white row on black. The base level of a compressed texture is a multiple of 4, but the
+    // levels below are not: 60x28, 30x14, 15x7, 7x3, 3x1.
+    const width = 60
+    const height = 28
+    const pixel = (x, y) => (x === 21 || y === 9 ? 255 : 0)
+    const image = await makePixelImage(width, height, (x, y) => [pixel(x, y), pixel(x, y), pixel(x, y), 255])
+    let reference = Float64Array.from({ length: width * height }, (_, i) => pixel(i % width, Math.floor(i / width)) / 255)
+
+    const result = await spark.encodeTexture(image, { format: "rgb", mips: true, mipmapFilter })
+    assert.equal(result.mipmapCount, 5)
+
+    let w = width
+    let h = height
+    for (let level = 1; level < result.mipmapCount; level++) {
+      reference = boxNextLevel(reference, w, h)
+      w = Math.floor(w / 2)
+      h = Math.floor(h / 2)
+      const pixels = readMipLevel(gl, result.texture, level, w, h)
+      for (let i = 0; i < w * h; i++) {
+        const expected = Math.round(reference[i] * 255)
+        assert.ok(
+          Math.abs(pixels[i * 4] - expected) <= 10,
+          `level ${level} texel (${i % w}, ${Math.floor(i / w)}) is ${pixels[i * 4]}, expected ${expected}`
+        )
+      }
+    }
+
+    gl.deleteTexture(result.texture)
+    await spark.dispose()
+    assert.equal(tracker.live.size, 0, `leaked GL resources: ${tracker.describe()}`)
+  })
+}

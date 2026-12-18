@@ -63,6 +63,64 @@ vec4 load(vec2 p) {
     return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }
 
+// The weights of the 3 source texels that the destination texel i overlaps in one dimension, starting at the
+// texel that is returned. The weights are the fraction of the footprint of the destination texel that each
+// source texel covers. The footprint is src / dst texels wide, and src is either 2 * dst or 2 * dst + 1,
+// so it never touches more than 3 texels. The computation uses integers, in units of 1 / dst texels.
+int areaWeights(int i, int src, int dst, out vec3 w) {
+    int lo = i * src;
+    int hi = lo + src;
+    int first = lo / dst;
+    for (int k = 0; k < 3; k++) {
+        int a = max(lo, (first + k) * dst);
+        int b = min(hi, (first + k + 1) * dst);
+        w[k] = float(max(b - a, 0)) / float(src);
+    }
+    return first;
+}
+
+// Box filter that covers the whole footprint of the destination texel. For non power of two sizes that is
+// 3x3 texels, where the texels at the border are partially covered. This is the exact box filter, which is
+// the same as a polyphase filter with a box kernel, but it takes a single pass. For even sizes the
+// footprint is 2x2 texels.
+vec4 areaFilter(ivec2 id, ivec2 dstSize) {
+    vec3 wx, wy;
+    ivec2 first = ivec2(areaWeights(id.x, gSrcSize.x, dstSize.x, wx), areaWeights(id.y, gSrcSize.y, dstSize.y, wy));
+
+    bool alpha = (uColorMode & COLOR_ALPHA) != 0;
+    vec4 sum = vec4(0.0);
+    float aSum = 0.0;
+    for (int j = 0; j < 3; j++) {
+        for (int i = 0; i < 3; i++) {
+            float w = wx[i] * wy[j];
+            if (w > 0.0) {
+                vec4 c = fetchTexel(first + ivec2(i, j));
+                if (alpha) {
+                    // Weight the colors by their alpha.
+                    sum += w * vec4(c.rgb * c.a, c.a);
+                } else {
+                    sum += w * c;
+                }
+            }
+        }
+    }
+
+    if (alpha) {
+        // Fully transparent areas keep the average of the colors instead.
+        if (sum.a > 1.0 / 256.0) {
+            sum.rgb /= sum.a;
+        } else {
+            sum.rgb = vec3(0.0);
+            for (int j = 0; j < 3; j++) {
+                for (int i = 0; i < 3; i++) {
+                    sum.rgb += wx[i] * wy[j] * fetchTexel(first + ivec2(i, j)).rgb;
+                }
+            }
+        }
+    }
+    return sum;
+}
+
 void main() {
     gSrcSize = textureSize(uSrc, 0);
     ivec2 dstSize = max(gSrcSize / 2, ivec2(1));
@@ -85,29 +143,7 @@ void main() {
             color += w[j] * row;
         }
     } else {
-        // We take 4 samples explicitly in order to support alpha weighting and for slightly more correct
-        // results when using non multiple of two textures.
-        vec2 p0 = (id + 0.25) * gScale - 0.5;
-        vec2 p1 = (id + 0.75) * gScale - 0.5;
-
-        vec4 c00 = load(vec2(p0.x, p0.y));
-        vec4 c10 = load(vec2(p1.x, p0.y));
-        vec4 c01 = load(vec2(p0.x, p1.y));
-        vec4 c11 = load(vec2(p1.x, p1.y));
-
-        if ((uColorMode & COLOR_ALPHA) != 0) {
-            float aSum = c00.a + c10.a + c01.a + c11.a;
-
-            color.a = 0.25 * aSum;
-            if (aSum > 1.0 / 256.0) {
-                color.rgb = (c00.rgb * c00.a + c10.rgb * c10.a + c01.rgb * c01.a + c11.rgb * c11.a) / aSum;
-            } else {
-                color.rgb = 0.25 * (c00.rgb + c10.rgb + c01.rgb + c11.rgb);
-            }
-        } else {
-            // For linear colors, we assume no alpha.
-            color = 0.25 * (c00 + c10 + c01 + c11);
-        }
+        color = areaFilter(ivec2(id), dstSize);
     }
 
     if (uColorMode == COLOR_NORMAL) {

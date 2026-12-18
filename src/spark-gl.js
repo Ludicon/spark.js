@@ -644,7 +644,10 @@ export class SparkGL {
     const { program, uniforms } = mipmapProgram
 
     // The sharp mipmap filter causes fireflies when the filtered alpha is close to 0, so use box instead.
-    const useMagic = mipmapFilter !== "box" && (colorMode & ColorMode.Alpha) == 0
+    // The magic filter also assumes that the levels are half the size of the previous ones, so non power of
+    // two images use the box filter, which weights each texel by the area of the footprint that it covers.
+    const isPowerOfTwo = n => (n & (n - 1)) === 0
+    const useMagic = mipmapFilter !== "box" && (colorMode & ColorMode.Alpha) == 0 && isPowerOfTwo(width) && isPowerOfTwo(height)
 
     const hasAlphaScale = mipsAlphaScale != undefined && mipsAlphaScale.length > 0
 
