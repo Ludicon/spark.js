@@ -142,7 +142,7 @@ fn mipmap(@builtin(global_invocation_id) id : vec3<u32>) {
 // Simple version without shared memory (for comparison)
 // Note: this version does not have alpha weighting.
 @compute @workgroup_size(8, 8)
-fn magic_mipmap_simple(@builtin(global_invocation_id) id: vec3<u32>) {
+fn sharp_mipmap_simple(@builtin(global_invocation_id) id: vec3<u32>) {
 
     let dstSize = textureDimensions(dst).xy;
     if (id.x >= dstSize.x || id.y >= dstSize.y) {
@@ -198,7 +198,7 @@ const W = WORKGROUP_SIZE * WORKGROUP_SIZE;
 var<workgroup> sharedData: array<f32, 4 * N>;
 
 @compute @workgroup_size(WORKGROUP_SIZE, WORKGROUP_SIZE)
-fn magic_mipmap(
+fn sharp_mipmap(
     @builtin(global_invocation_id) id: vec3<u32>,
     @builtin(local_invocation_id) local_id: vec3<u32>,
     @builtin(workgroup_id) group_id: vec3<u32>

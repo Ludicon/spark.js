@@ -143,7 +143,7 @@ Load an image and encode it to a compressed GPU texture.
     Number of mip levels of the output texture. With `mips`, all of them are generated and encoded; without, only level 0 is encoded and the other levels are left for later encodes with `outputTexture` and `outputMipLevel`. An explicit count is clamped to the full chain down to 1×1. Default: the chain down to 4×4 with `mips`, otherwise `1`.
 
   - **`mipmapFilter`** (`string`)
-    The filter to use for mipmap generation. Can be `"box"` for a simple box filter, or `"magic"` for a higher-quality 4-tap filter with sharpening properties. Default: `"magic"`.
+    The filter to use for mipmap generation. Can be `"box"` for a simple box filter, or `"sharp"` for a higher-quality 4-tap filter with sharpening properties. Default: `"sharp"`.
 
   - **`mipsAlphaScale`** (`number[]`)
     Optional array of alpha scale values to apply to each generated mipmap level. The array should contain one value per mipmap level (starting with mip level 1, since level 0 is the base image). Each value multiplies the alpha channel of the corresponding mipmap level. Values greater than 1.0 increase opacity, while values less than 1.0 increase transparency. This is useful for techniques like alpha-tested mipmaps where you want to compensate for alpha loss at lower mip levels. If the array is shorter than the number of mipmap levels, the last value is used for remaining levels. Only applies when `mips` is `true`. Default: `undefined` (no scaling applied).

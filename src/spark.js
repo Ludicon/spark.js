@@ -277,7 +277,7 @@ class Spark {
   #supportsUnalignedTextures = false
   #pipelines = []
   #mipmapPipeline
-  #magicMipmapPipeline
+  #sharpMipmapPipeline
   #resizePipeline
   #flipYPipeline
   #detectChannelCountPipeline
@@ -573,9 +573,9 @@ class Spark {
    *        Without mips only level 0 is encoded, leaving the other levels for later encodes
    *        with outputTexture / outputMipLevel.
    *
-   * @param {string} [options.mipmapFilter="magic"]
+   * @param {string} [options.mipmapFilter="sharp"]
    *        The filter to use for mipmap generation. Can be "box" for a simple box filter,
-   *        or "magic" for a higher-quality 4-tap filter with sharpening properties.
+   *        or "sharp" for a higher-quality 4-tap filter with sharpening properties.
    *
    * @param {number[]} [options.mipsAlphaScale]
    *        Optional array of alpha scale values to apply to each generated mipmap level.
@@ -1223,11 +1223,11 @@ class Spark {
         }
       })
 
-      this.#magicMipmapPipeline = this.#device.createComputePipeline({
+      this.#sharpMipmapPipeline = this.#device.createComputePipeline({
         layout: "auto",
         compute: {
           module: shaderModule,
-          entryPoint: "magic_mipmap"
+          entryPoint: "sharp_mipmap"
         }
       })
 
@@ -1637,11 +1637,11 @@ class Spark {
     } else {
       const pass = encoder.beginComputePass()
       // The sharp mipmap filter causes fireflies when the filtered alpha is close to 0, so use box instead.
-      // The magic filter also assumes that the levels are half the size of the previous ones, so non power of
+      // The sharp filter also assumes that the levels are half the size of the previous ones, so non power of
       // two images use the box filter, which weights each texel by the area of the footprint that it covers.
       const isPowerOfTwo = n => (n & (n - 1)) === 0
-      const useMagic = mipmapFilter !== "box" && (colorMode & ColorMode.Alpha) == 0 && isPowerOfTwo(width) && isPowerOfTwo(height)
-      const pipeline = useMagic ? this.#magicMipmapPipeline : this.#mipmapPipeline
+      const useSharp = mipmapFilter !== "box" && (colorMode & ColorMode.Alpha) == 0 && isPowerOfTwo(width) && isPowerOfTwo(height)
+      const pipeline = useSharp ? this.#sharpMipmapPipeline : this.#mipmapPipeline
       const layout = pipeline.getBindGroupLayout(0)
 
       pass.setPipeline(pipeline)

@@ -301,7 +301,7 @@ async function encodeAndDecodeAll(device, spark, images, options) {
   return results
 }
 
-for (const mipmapFilter of ["box", "magic"]) {
+for (const mipmapFilter of ["box", "sharp"]) {
   test(`Spark: cacheTempResources does not change the encoded result (${mipmapFilter} filter)`, async () => {
     const device = await createDevice()
     const images = await Promise.all(CONSISTENCY_SHAPES.map(([w, h], i) => makeNoiseImage(w, h, i + 1)))
@@ -655,7 +655,7 @@ for (const options of [{ format: "rgb" }, { format: "rgb", srgb: true, mips: tru
   })
 }
 
-for (const mipmapFilter of [undefined, "box", "magic"]) {
+for (const mipmapFilter of [undefined, "box", "sharp"]) {
   test(`Spark: mipmaps of non power of two images use an exact box filter (${mipmapFilter ?? "default"})`, async () => {
     const device = await createDevice()
     const spark = await Spark.create(device)

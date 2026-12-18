@@ -6,7 +6,7 @@
 
 uniform sampler2D uSrc;
 uniform int uColorMode;
-uniform int uFilter; // FILTER_BOX or FILTER_MAGIC.
+uniform int uFilter; // FILTER_BOX or FILTER_SHARP.
 uniform float uAlphaScale;
 
 out vec4 fragColor;
@@ -16,7 +16,7 @@ const int COLOR_ALPHA = 2;
 const int COLOR_NORMAL = 4;
 
 const int FILTER_BOX = 0;
-const int FILTER_MAGIC = 1;
+const int FILTER_SHARP = 1;
 
 ivec2 gSrcSize;
 vec2 gScale; // Size of a destination texel in source texels.
@@ -130,7 +130,7 @@ void main() {
     vec2 id = floor(gl_FragCoord.xy);
     vec4 color = vec4(0.0);
 
-    if (uFilter == FILTER_MAGIC) {
+    if (uFilter == FILTER_SHARP) {
         // 4x4 filter with sharpening properties, centered around the 2x2 footprint of the box filter.
         const float w[4] = float[4](-0.125, 0.625, 0.625, -0.125);
 
