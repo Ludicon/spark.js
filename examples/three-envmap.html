@@ -176,7 +176,8 @@
         renderer.setSize(window.innerWidth, window.innerHeight)
         document.body.appendChild(renderer.domElement)
 
-        const spark = await Spark.create(device, { cacheTempResources: true })
+        // Compile the encoder in the background while the image loads.
+        const spark = await Spark.create(device, { cacheTempResources: true, preload: [ENCODE_OPTIONS.format] })
 
         const latLong = await loadTexture(device, ENVMAP)
 

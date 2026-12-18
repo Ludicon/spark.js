@@ -130,7 +130,8 @@
         renderer.setSize(window.innerWidth, window.innerHeight)
         document.body.appendChild(renderer.domElement)
 
-        const spark = SparkGL.create(renderer.getContext(), { cacheTempResources: true })
+        // Compile the encoder in the background while the image loads.
+        const spark = SparkGL.create(renderer.getContext(), { cacheTempResources: true, preload: [ENCODE_OPTIONS.format] })
 
         // No color space conversions: the shader copies the sRGB values as they are.
         const latLong = await new THREE.TextureLoader().loadAsync(ENVMAP)
