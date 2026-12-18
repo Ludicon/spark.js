@@ -160,8 +160,8 @@ Loads an image and encodes it to a compressed GPU texture.
   - **`mipmapFilter`** (`string`)
     The filter to use for mipmap generation:
     - `"box"` - Polyphase box filter that averages the area covered by each texel of the next level.
-    - `"magic"` - Higher quality 4x4 filter with sharpening properties. Only used for power of two sizes, other sizes fall back to `"box"`.
-      Default: `"magic"`.
+    - `"sharp"` - Higher quality 4x4 filter with sharpening properties. Only used for power of two sizes, other sizes fall back to `"box"`.
+      Default: `"sharp"`.
 
   - **`mipsAlphaScale`** (`number[]`)
     Optional array of alpha scale values to apply to each generated mipmap level. The array should contain one value per mipmap level (starting with mip level 1, since level 0 is the base image). Each value multiplies the alpha channel of the corresponding mipmap level. Values greater than 1.0 increase opacity, while values less than 1.0 increase transparency. This is useful for techniques like alpha-tested mipmaps where you want to compensate for alpha loss at lower mip levels. If the array is shorter than the number of mipmap levels, the last value is used for remaining levels. Only applies when `mips` is `true`. Default: `undefined` (no scaling applied).

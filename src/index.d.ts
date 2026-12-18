@@ -104,10 +104,10 @@ export interface SparkEncodeOptions {
   /**
    * The filter to use for mipmap generation:
    * - "box" - Simple 2x2 box filter
-   * - "magic" - Higher quality 4x4 filter with sharpening properties
-   * @default "magic"
+   * - "sharp" - Higher quality 4x4 filter with sharpening properties
+   * @default "sharp"
    */
-  mipmapFilter?: "box" | "magic"
+  mipmapFilter?: "box" | "sharp"
 
   /**
    * Optional array of alpha scale values to apply to each generated mipmap level.
