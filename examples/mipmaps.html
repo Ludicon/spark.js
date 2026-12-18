@@ -33,11 +33,6 @@
       #controls select:hover {
         background: #444;
       }
-      #status {
-        margin-top: 10px;
-        font-size: 12px;
-        color: #aaa;
-      }
     </style>
   </head>
 
@@ -48,7 +43,6 @@
         <option value="magic" selected>Magic</option>
         <option value="box">Box</option>
       </select>
-      <div id="status"></div>
     </div>
     <script type="module">
       import { Spark } from "@ludicon/spark.js"
@@ -204,8 +198,7 @@
         // Create Spark instance.
         const spark = await Spark.create(device, {
           preload: ["rgb"],
-          verbose: true,
-          useTimestampQueries: true
+          verbose: true
         })
 
         // Create vertex buffer
@@ -219,15 +212,12 @@
 
         const textureUrl = "./assets/paint.png"
 
-        const statusElement = document.getElementById("status")
         const mipmapFilterSelect = document.getElementById("mipmapFilter")
 
         let texture
         let bindGroup
 
         async function encodeTexture(mipmapFilter) {
-          statusElement.textContent = "Encoding..."
-
           try {
             device.pushErrorScope("validation")
             device.pushErrorScope("internal")
@@ -248,14 +238,6 @@
             if (internalError) {
               console.error("WebGPU Internal error:", internalError.message)
             }
-          }
-
-          const elapsed = await spark.getTimeElapsed()
-          if (elapsed) {
-            statusElement.textContent = `Encoded in ${elapsed.toFixed(2)} ms`
-            console.log(`GPU time: ${elapsed.toFixed(2)} ms`)
-          } else {
-            statusElement.textContent = "Encoded"
           }
 
           // Update bind group with new texture
