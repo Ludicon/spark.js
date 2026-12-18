@@ -1007,3 +1007,31 @@ for (const mipmapFilter of [undefined, "box", "sharp"]) {
     assert.equal(tracker.live.size, 0, `leaked GL resources: ${tracker.describe()}`)
   })
 }
+
+// A bright column at the left edge: the sharp filter reads one texel past it, which is the edge texel when clamping or
+// mirroring, and the opposite (dark) edge when repeating. Expected level 1 values at the left edge: 0.5 * 255 for clamp
+// and mirror, and 0.625 * 255 for repeat.
+for (const [wrap, expected] of [
+  [undefined, 128],
+  ["clamp", 128],
+  ["mirror", 128],
+  ["repeat", 159]
+]) {
+  test(`SparkGL: the sharp mipmap filter honors the wrap mode (${wrap ?? "default"})`, async () => {
+    const tracker = createGL()
+    const gl = tracker.gl
+    const spark = SparkGL.create(gl)
+
+    const image = await makePixelImage(16, 16, x => (x === 0 ? [255, 255, 255, 255] : [0, 0, 0, 255]))
+    const result = await spark.encodeTexture(image, { format: "rgb", mips: true, wrap })
+    const pixels = readMipLevel(gl, result.texture, 1, 8, 8)
+    for (let y = 0; y < 8; y++) {
+      const value = pixels[y * 8 * 4]
+      assert.ok(Math.abs(value - expected) <= 12, `level 1 texel (0, ${y}) is ${value}, expected ${expected}`)
+    }
+
+    gl.deleteTexture(result.texture)
+    await spark.dispose()
+    assert.equal(tracker.live.size, 0, `leaked GL resources: ${tracker.describe()}`)
+  })
+}

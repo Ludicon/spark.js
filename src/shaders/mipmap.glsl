@@ -7,6 +7,7 @@
 uniform sampler2D uSrc;
 uniform int uColorMode;
 uniform int uFilter; // FILTER_BOX or FILTER_SHARP.
+uniform int uWrap; // WRAP_CLAMP, WRAP_REPEAT or WRAP_MIRROR. Only used by the sharp filter.
 uniform float uAlphaScale;
 
 out vec4 fragColor;
@@ -18,9 +19,11 @@ const int COLOR_NORMAL = 4;
 const int FILTER_BOX = 0;
 const int FILTER_SHARP = 1;
 
+const int WRAP_CLAMP = 0;
+const int WRAP_REPEAT = 1;
+const int WRAP_MIRROR = 2;
+
 ivec2 gSrcSize;
-vec2 gScale; // Size of a destination texel in source texels.
-bool gExact; // True when every destination texel covers exactly 2x2 source texels.
 
 vec3 srgbToLinear(vec3 c) {
     return mix(pow((c + 0.055) * (1.0 / 1.055), vec3(2.4)), c * (1.0 / 12.92), lessThanEqual(c, vec3(0.04045)));
@@ -47,20 +50,17 @@ vec4 fetchTexel(ivec2 p) {
     return c;
 }
 
-// Bilinear sample at a position given in source texels, where the center of texel i is at i.
-// The filter is applied after decoding the colors.
-vec4 load(vec2 p) {
-    if (gExact) {
-        return fetchTexel(ivec2(floor(p + 0.5)));
+// Applies the wrap mode to a texel coordinate along one axis. Only the sharp filter reads outside of the
+// texture, and it only runs on power of two sizes, so the repeat and mirror modes can use bit masks.
+int wrapCoord(int p, int size) {
+    if (uWrap == WRAP_REPEAT) {
+        return p & (size - 1);
     }
-
-    ivec2 i0 = ivec2(floor(p));
-    vec2 f = p - vec2(i0);
-    vec4 c00 = fetchTexel(i0);
-    vec4 c10 = fetchTexel(i0 + ivec2(1, 0));
-    vec4 c01 = fetchTexel(i0 + ivec2(0, 1));
-    vec4 c11 = fetchTexel(i0 + ivec2(1, 1));
-    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+    if (uWrap == WRAP_MIRROR) {
+        int m = p & (2 * size - 1);
+        return m < size ? m : 2 * size - 1 - m;
+    }
+    return clamp(p, 0, size - 1);
 }
 
 // The weights of the 3 source texels that the destination texel i overlaps in one dimension, starting at the
@@ -124,26 +124,30 @@ vec4 areaFilter(ivec2 id, ivec2 dstSize) {
 void main() {
     gSrcSize = textureSize(uSrc, 0);
     ivec2 dstSize = max(gSrcSize / 2, ivec2(1));
-    gScale = vec2(gSrcSize) / vec2(dstSize);
-    gExact = all(equal(gSrcSize, 2 * dstSize));
 
-    vec2 id = floor(gl_FragCoord.xy);
+    ivec2 id = ivec2(gl_FragCoord.xy);
     vec4 color = vec4(0.0);
 
     if (uFilter == FILTER_SHARP) {
         // 4x4 filter with sharpening properties, centered around the 2x2 footprint of the box filter.
+        // The wrapped coordinates are computed once for each axis.
         const float w[4] = float[4](-0.125, 0.625, 0.625, -0.125);
+
+        ivec4 xs, ys;
+        for (int i = 0; i < 4; i++) {
+            xs[i] = wrapCoord(2 * id.x - 1 + i, gSrcSize.x);
+            ys[i] = wrapCoord(2 * id.y - 1 + i, gSrcSize.y);
+        }
 
         for (int j = 0; j < 4; j++) {
             vec4 row = vec4(0.0);
             for (int i = 0; i < 4; i++) {
-                vec2 p = (2.0 * id - 0.5 + vec2(float(i), float(j))) * (0.5 * gScale) - 0.5;
-                row += w[i] * load(p);
+                row += w[i] * fetchTexel(ivec2(xs[i], ys[j]));
             }
             color += w[j] * row;
         }
     } else {
-        color = areaFilter(ivec2(id), dstSize);
+        color = areaFilter(id, dstSize);
     }
 
     if (uColorMode == COLOR_NORMAL) {

@@ -627,6 +627,7 @@ export class SparkGL {
           src: gl.getUniformLocation(program, "uSrc"),
           colorMode: gl.getUniformLocation(program, "uColorMode"),
           filter: gl.getUniformLocation(program, "uFilter"),
+          wrap: gl.getUniformLocation(program, "uWrap"),
           alphaScale: gl.getUniformLocation(program, "uAlphaScale")
         }
       }
@@ -639,7 +640,7 @@ export class SparkGL {
   // Generate the mip levels 1 to mipmapCount - 1 of an RGBA8 texture from level 0, one level at a time.
   // The filter decodes sRGB colors and works in linear space, which gl.generateMipmap does not.
   // The caller saves and restores the GL state. The framebuffer is bound and left bound.
-  #generateMipmaps(mipmapProgram, fbo, texture, width, height, mipmapCount, colorMode, mipmapFilter, mipsAlphaScale) {
+  #generateMipmaps(mipmapProgram, fbo, texture, width, height, mipmapCount, colorMode, mipmapFilter, wrapMode, mipsAlphaScale) {
     const gl = this.#gl
     const { program, uniforms } = mipmapProgram
 
@@ -655,6 +656,8 @@ export class SparkGL {
     gl.uniform1i(uniforms.src, 0)
     gl.uniform1i(uniforms.colorMode, colorMode)
     gl.uniform1i(uniforms.filter, useSharp ? 1 : 0)
+    // Only the sharp filter reads outside of the texture. The values match WRAP_* in mipmap.glsl.
+    gl.uniform1i(uniforms.wrap, wrapMode === "repeat" ? 1 : wrapMode === "mirror" ? 2 : 0)
     gl.uniform1f(uniforms.alphaScale, 1.0)
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
@@ -854,7 +857,7 @@ export class SparkGL {
     gl.disable(gl.SCISSOR_TEST)
 
     // Determine wrap mode
-    const wrapMode = options.wrap || "repeat"
+    const wrapMode = options.wrap || "clamp"
     let glWrapMode
     switch (wrapMode) {
       case "repeat":
@@ -951,6 +954,7 @@ export class SparkGL {
         encodedMipmapCount,
         colorMode,
         options.mipmapFilter,
+        wrapMode,
         options.mipsAlphaScale
       )
       this.#log(`Generated ${encodedMipmapCount} mipmap levels`)
