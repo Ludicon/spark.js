@@ -79,6 +79,18 @@ const SparkBlockSize = [
   /* 17 */ 16
 ]
 
+function isFormatAlpha(format) {
+  return format == SparkFormat.ASTC_4x4_RGBA || format == SparkFormat.BC7_RGBA
+}
+
+// Color modes of the mipmap shader.
+const ColorMode = {
+  Linear: 0,
+  sRGB: 1,
+  Alpha: 2,
+  Normal: 4
+}
+
 const SparkFormatIsRGB = [
   /* 0  */ true, // ASTC_4x4_RGB
   /* 1  */ true, // ASTC_4x4_RGBA
@@ -299,6 +311,7 @@ export class SparkGL {
   #gl
   #supportedFormats
   #programs = []
+  #mipmapProgram = null // Promise of { program, uniforms }, see #loadMipmapProgram.
   #disposed = false
   #verbose = false
   #validateShaders = false
@@ -362,6 +375,16 @@ export class SparkGL {
       }
     }
 
+    const mipmapProgram = this.#mipmapProgram
+    this.#mipmapProgram = null
+    if (mipmapProgram) {
+      try {
+        gl.deleteProgram((await mipmapProgram).program)
+      } catch {
+        // Nothing to delete.
+      }
+    }
+
     if (this.#fullscreenVertexShader) {
       gl.deleteShader(this.#fullscreenVertexShader)
       this.#fullscreenVertexShader = null
@@ -406,6 +429,11 @@ export class SparkGL {
     } else {
       formatsToLoad = this.#supportedFormats
     }
+
+    // The mipmap program is needed by every encode that generates mipmaps.
+    this.#loadMipmapProgram().catch(err => {
+      console.error("Failed to preload the mipmap program:", err)
+    })
 
     // Kick off parallel compilation
     for (const format of formatsToLoad) {
@@ -569,6 +597,89 @@ export class SparkGL {
     return programPromise
   }
 
+  // The program that generates the mip levels of the source texture.
+  #loadMipmapProgram() {
+    if (this.#mipmapProgram) {
+      return this.#mipmapProgram
+    }
+
+    const programPromise = (async () => {
+      const gl = this.#gl
+
+      if (!this.#fullscreenVertexShader) {
+        this.#fullscreenVertexShader = createShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SOURCE, this.#validateShaders)
+      }
+
+      const fragmentShaderSource = await loadShaderSource("mipmap.glsl")
+
+      // dispose() may have run while the source was loading; the vertex shader is gone.
+      if (this.#disposed) {
+        throw new Error("SparkGL was disposed while loading the mipmap program")
+      }
+
+      const fragmentShader = createShader(gl, gl.FRAGMENT_SHADER, fragmentShaderSource, this.#validateShaders)
+      const program = createProgram(gl, this.#fullscreenVertexShader, fragmentShader, this.#validateShaders)
+      gl.deleteShader(fragmentShader)
+
+      return {
+        program,
+        uniforms: {
+          src: gl.getUniformLocation(program, "uSrc"),
+          colorMode: gl.getUniformLocation(program, "uColorMode"),
+          filter: gl.getUniformLocation(program, "uFilter"),
+          alphaScale: gl.getUniformLocation(program, "uAlphaScale")
+        }
+      }
+    })()
+
+    this.#mipmapProgram = programPromise
+    return programPromise
+  }
+
+  // Generate the mip levels 1 to mipmapCount - 1 of an RGBA8 texture from level 0, one level at a time.
+  // The filter decodes sRGB colors and works in linear space, which gl.generateMipmap does not.
+  // The caller saves and restores the GL state. The framebuffer is bound and left bound.
+  #generateMipmaps(mipmapProgram, fbo, texture, width, height, mipmapCount, colorMode, mipmapFilter, mipsAlphaScale) {
+    const gl = this.#gl
+    const { program, uniforms } = mipmapProgram
+
+    // The sharp mipmap filter causes fireflies when the filtered alpha is close to 0, so use box instead.
+    const useMagic = mipmapFilter !== "box" && (colorMode & ColorMode.Alpha) == 0
+
+    const hasAlphaScale = mipsAlphaScale != undefined && mipsAlphaScale.length > 0
+
+    gl.useProgram(program)
+    gl.uniform1i(uniforms.src, 0)
+    gl.uniform1i(uniforms.colorMode, colorMode)
+    gl.uniform1i(uniforms.filter, useMagic ? 1 : 0)
+    gl.uniform1f(uniforms.alphaScale, 1.0)
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+    gl.bindTexture(gl.TEXTURE_2D, texture)
+
+    let w = width
+    let h = height
+    for (let level = 1; level < mipmapCount; level++) {
+      w = Math.max(1, Math.floor(w / 2))
+      h = Math.max(1, Math.floor(h / 2))
+
+      // Read the previous level as the base level, so that the level being written is not
+      // part of what the shader samples.
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, level - 1)
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, level)
+
+      if (hasAlphaScale) {
+        gl.uniform1f(uniforms.alphaScale, mipsAlphaScale[Math.min(level - 1, mipsAlphaScale.length - 1)])
+      }
+
+      gl.viewport(0, 0, w, h)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+    }
+
+    // Detach the texture, the framebuffer may be reused for something else.
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0)
+  }
+
   // Copy level 0 of a texture into level 0 of another, flipping it vertically if requested.
   // The source must be color-renderable to be attached to a framebuffer (e.g. RGBA8).
   #blitTexture(src, dst, width, height, flipY) {
@@ -655,10 +766,19 @@ export class SparkGL {
 
     this.#log(`Using ${srgb ? "sRGB" : "linear"} color space`)
 
+    // How the mipmap filter interprets the colors.
+    let colorMode = ColorMode.Linear
+    if (srgb) colorMode = ColorMode.sRGB
+    if (isFormatAlpha(format)) colorMode |= ColorMode.Alpha
+    if (options.normal) colorMode = ColorMode.Normal
+
     // Determine mipmap counts: mipmapCount is the number of levels of the output texture,
     // encodedMipmapCount the number of levels this call writes (see resolveMipmapCount).
     const { mipmapCount, encodedMipmapCount } = resolveMipmapCount(options, width, height)
     const generateMipmaps = encodedMipmapCount > 1
+
+    // The mipmap program has to be loaded before the GL state is saved, see below.
+    const mipmapProgram = generateMipmaps ? await this.#loadMipmapProgram() : null
 
     // Resolve the output texture before touching any GL state, so that a rejected
     // outputTexture leaves the context untouched. The caller passes a previous
@@ -804,11 +924,32 @@ export class SparkGL {
       }
     }
 
+    // @@ Not sure it's worth caching the FBO instead of recreating it. We have to bind the
+    // dst texture to it and that may change depending on the format.
+    // Create or reuse FBO.
+    let fbo
+    if (cacheTempResources && this.#cachedFbo) {
+      fbo = this.#cachedFbo
+    } else {
+      fbo = gl.createFramebuffer()
+      if (cacheTempResources) {
+        this.#cachedFbo = fbo
+      }
+    }
+
     // Generate mipmaps if requested
     if (generateMipmaps) {
-      gl.bindTexture(gl.TEXTURE_2D, srcTexture)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
-      gl.generateMipmap(gl.TEXTURE_2D)
+      this.#generateMipmaps(
+        mipmapProgram,
+        fbo,
+        srcTexture,
+        width,
+        height,
+        encodedMipmapCount,
+        colorMode,
+        options.mipmapFilter,
+        options.mipsAlphaScale
+      )
       this.#log(`Generated ${encodedMipmapCount} mipmap levels`)
     }
 
@@ -907,18 +1048,7 @@ export class SparkGL {
       }
     }
 
-    // @@ Not sure it's worth caching the FBO instead of recreating it. We have to bind the
-    // dst texture to it and that may change depending on the format.
-    // Create or reuse FBO and bind render target texture.
-    let fbo
-    if (cacheTempResources && this.#cachedFbo) {
-      fbo = this.#cachedFbo
-    } else {
-      fbo = gl.createFramebuffer()
-      if (cacheTempResources) {
-        this.#cachedFbo = fbo
-      }
-    }
+    // Bind the FBO and attach the render target texture.
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
     gl.readBuffer(gl.COLOR_ATTACHMENT0)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, mipDstTexture, 0)
