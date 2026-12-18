@@ -9,5 +9,6 @@ export default {
   "spark_bc7_rgba.glsl": () => import("./spark_bc7_rgba.glsl?raw").then(m => m.default),
   "spark_eac_r.glsl": () => import("./spark_eac_r.glsl?raw").then(m => m.default),
   "spark_eac_rg.glsl": () => import("./spark_eac_rg.glsl?raw").then(m => m.default),
-  "spark_etc2_rgb.glsl": () => import("./spark_etc2_rgb.glsl?raw").then(m => m.default)
+  "spark_etc2_rgb.glsl": () => import("./spark_etc2_rgb.glsl?raw").then(m => m.default),
+  "mipmap.glsl": () => import("./mipmap.glsl?raw").then(m => m.default)
 }
