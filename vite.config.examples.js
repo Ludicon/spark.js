@@ -34,6 +34,8 @@ export default defineConfig({
   plugins: [basicSsl(), copyAssetsPlugin()],
   base: process.env.BASE_PATH || "/spark.js/",
   root: "examples",
+  // The .env file is at the root of the repository, not in the examples folder.
+  envDir: __dirname,
   publicDir: resolve(__dirname, "examples/libs"),
   resolve: {
     alias: {

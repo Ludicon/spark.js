@@ -3,45 +3,108 @@
   <!-- prettier-ignore -->
   <head>
     <meta charset="utf-8" />
-    <title>Spark.js Examples</title>
+    <title>spark.js examples</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <style>
       body { font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif; margin:2rem; }
-      h1 { font-size:1.25rem; margin-bottom:1rem}
+      h1 { font-size:1.25rem; margin:0 0 1rem }
+      h3 { font-size:1rem; margin:0.5rem 0 0.25rem }
       a { text-decoration:none }
       a:hover { text-decoration:underline }
+      .examples { list-style:none; padding:0; margin:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:1.5rem }
+      .examples p { margin:0 0 0.25rem; font-size:0.875rem; color:#555 }
+      .examples .links { font-size:0.8125rem; line-height:1.5 }
+      .thumbnail { display:block; aspect-ratio:8 / 5; background:#eee; border-radius:6px; overflow:hidden }
+      .thumbnail img { display:block; width:100%; height:100% }
     </style>
   </head>
   <body>
-    <h1>WebGPU Examples</h1>
-    <ul id="examples">
-      <li><a href="basic.html">Basic example</a></li>
-      <li><a href="mipmaps.html">Mipmapping example</a></li>
-      <li><a href="custom-mipmaps.html">Custom mipmaps example</a></li>
-      <li><a href="compat.html">Compatibility mode example</a></li>
-      <li><a href="svg.html">SVG example</a></li>
-      <li><a href="canvas.html">Canvas source example</a></li>
-      <li><a href="video.html">VideoFrame source example</a></li>
-      <li><a href="thumbnails.html">Video thumbnails in a texture array</a></li>
-      <li><a href="realtime.html">Realtime procedural texture</a></li>
-      <li><a href="unaligned.html">Unaligned texture size example</a></li>
-      <li><a href="three-basic.html">Basic example using three.js</a></li>
-      <li><a href="three-gltf.html">GLTF example using three.js</a></li>
-      <li><a href="three-envmap.html">Compressed environment map using three.js</a></li>
-    </ul>
-    <h1>WebGL Examples</h1>
-    <ul id="examples">
-      <li><a href="basic-gl.html">Basic example</a></li>
-      <li><a href="canvas-gl.html">Canvas source example</a></li>
-      <li><a href="video-gl.html">VideoFrame source example</a></li>
-      <li><a href="thumbnails-gl.html">Video thumbnails in a texture array</a></li>
-      <li><a href="realtime-gl.html">Realtime procedural texture</a></li>
-      <li><a href="mipmaps-gl.html">Mipmapping example</a></li>
-      <li><a href="custom-mipmaps-gl.html">Custom mipmaps example</a></li>
-      <li><a href="three-basic-gl.html">Basic example using three.js</a></li>
-      <li><a href="three-gltf-gl.html">GLTF example using three.js</a></li>
-      <li><a href="three-envmap-gl.html">Compressed environment map using three.js</a></li>
-      <li><a href="three-3d-tiles.html">3D Tiles example using three.js</a></li>
+    <h1>spark.js examples</h1>
+    <ul class="examples">
+        <li>
+          <a class="thumbnail" href="basic.html"><img src="thumbnails/basic.webp" width="480" height="300" loading="lazy" alt="" onerror="this.remove()" /></a>
+          <h3><a href="basic.html">Basic example</a></h3>
+          <p>Encodes an image to a compressed texture and draws it.</p>
+          <p class="links">Run: <a href="basic.html">WebGPU</a> · <a href="basic-gl.html">WebGL</a><br />Source: <a href="https://github.com/Ludicon/spark.js/blob/main/examples/basic.html">WebGPU</a> · <a href="https://github.com/Ludicon/spark.js/blob/main/examples/basic-gl.html">WebGL</a></p>
+        </li>
+        <li>
+          <a class="thumbnail" href="mipmaps.html"><img src="thumbnails/mipmaps.webp" width="480" height="300" loading="lazy" alt="" onerror="this.remove()" /></a>
+          <h3><a href="mipmaps.html">Mipmapping example</a></h3>
+          <p>Generates and encodes the mip chain, and shows every level, with a choice of filter.</p>
+          <p class="links">Run: <a href="mipmaps.html">WebGPU</a> · <a href="mipmaps-gl.html">WebGL</a><br />Source: <a href="https://github.com/Ludicon/spark.js/blob/main/examples/mipmaps.html">WebGPU</a> · <a href="https://github.com/Ludicon/spark.js/blob/main/examples/mipmaps-gl.html">WebGL</a></p>
+        </li>
+        <li>
+          <a class="thumbnail" href="custom-mipmaps.html"><img src="thumbnails/custom-mipmaps.webp" width="480" height="300" loading="lazy" alt="" onerror="this.remove()" /></a>
+          <h3><a href="custom-mipmaps.html">Custom mipmaps example</a></h3>
+          <p>Encodes each mip level with a separate call, into the levels of one texture, with <code>outputTexture</code> and <code>outputMipLevel</code>.</p>
+          <p class="links">Run: <a href="custom-mipmaps.html">WebGPU</a> · <a href="custom-mipmaps-gl.html">WebGL</a><br />Source: <a href="https://github.com/Ludicon/spark.js/blob/main/examples/custom-mipmaps.html">WebGPU</a> · <a href="https://github.com/Ludicon/spark.js/blob/main/examples/custom-mipmaps-gl.html">WebGL</a></p>
+        </li>
+        <li>
+          <a class="thumbnail" href="canvas.html"><img src="thumbnails/canvas.webp" width="480" height="300" loading="lazy" alt="" onerror="this.remove()" /></a>
+          <h3><a href="canvas.html">Canvas source example</a></h3>
+          <p>Encodes a procedural image drawn into a 2D canvas.</p>
+          <p class="links">Run: <a href="canvas.html">WebGPU</a> · <a href="canvas-gl.html">WebGL</a><br />Source: <a href="https://github.com/Ludicon/spark.js/blob/main/examples/canvas.html">WebGPU</a> · <a href="https://github.com/Ludicon/spark.js/blob/main/examples/canvas-gl.html">WebGL</a></p>
+        </li>
+        <li>
+          <a class="thumbnail" href="video.html"><img src="thumbnails/video.webp" width="480" height="300" loading="lazy" alt="" onerror="this.remove()" /></a>
+          <h3><a href="video.html">VideoFrame source example</a></h3>
+          <p>Captures frames of a playing video as <code>VideoFrame</code>s and re-encodes them as compressed textures.</p>
+          <p class="links">Run: <a href="video.html" data-capture-animated>WebGPU</a> · <a href="video-gl.html">WebGL</a><br />Source: <a href="https://github.com/Ludicon/spark.js/blob/main/examples/video.html">WebGPU</a> · <a href="https://github.com/Ludicon/spark.js/blob/main/examples/video-gl.html">WebGL</a></p>
+        </li>
+        <li>
+          <a class="thumbnail" href="thumbnails.html"><img src="thumbnails/thumbnails.webp" width="480" height="300" loading="lazy" alt="" onerror="this.remove()" /></a>
+          <h3><a href="thumbnails.html">Video thumbnails in a texture array</a></h3>
+          <p>Encodes the frames of a video into the layers of a texture array, and displays them as a grid of thumbnails.</p>
+          <p class="links">Run: <a href="thumbnails.html" data-capture-animated>WebGPU</a> · <a href="thumbnails-gl.html">WebGL</a><br />Source: <a href="https://github.com/Ludicon/spark.js/blob/main/examples/thumbnails.html">WebGPU</a> · <a href="https://github.com/Ludicon/spark.js/blob/main/examples/thumbnails-gl.html">WebGL</a></p>
+        </li>
+        <li>
+          <a class="thumbnail" href="realtime.html"><img src="thumbnails/realtime.webp" width="480" height="300" loading="lazy" alt="" onerror="this.remove()" /></a>
+          <h3><a href="realtime.html">Realtime procedural texture</a></h3>
+          <p>Compresses a texture that is generated on the GPU every frame.</p>
+          <p class="links">Run: <a href="realtime.html" data-capture-animated>WebGPU</a> · <a href="realtime-gl.html">WebGL</a><br />Source: <a href="https://github.com/Ludicon/spark.js/blob/main/examples/realtime.html">WebGPU</a> · <a href="https://github.com/Ludicon/spark.js/blob/main/examples/realtime-gl.html">WebGL</a></p>
+        </li>
+        <li>
+          <a class="thumbnail" href="three-basic.html"><img src="thumbnails/three-basic.webp" width="480" height="300" loading="lazy" alt="" onerror="this.remove()" /></a>
+          <h3><a href="three-basic.html">Basic example using three.js</a></h3>
+          <p>Loads a compressed texture into a three.js renderer.</p>
+          <p class="links">Run: <a href="three-basic.html">WebGPU</a> · <a href="three-basic-gl.html">WebGL</a><br />Source: <a href="https://github.com/Ludicon/spark.js/blob/main/examples/three-basic.html">WebGPU</a> · <a href="https://github.com/Ludicon/spark.js/blob/main/examples/three-basic-gl.html">WebGL</a></p>
+        </li>
+        <li>
+          <a class="thumbnail" href="three-gltf.html"><img src="thumbnails/three-gltf.webp" width="480" height="300" loading="lazy" alt="" onerror="this.remove()" /></a>
+          <h3><a href="three-gltf.html">GLTF example using three.js</a></h3>
+          <p>Loads a glTF model and compresses its textures while it loads.</p>
+          <p class="links">Run: <a href="three-gltf.html">WebGPU</a> · <a href="three-gltf-gl.html">WebGL</a><br />Source: <a href="https://github.com/Ludicon/spark.js/blob/main/examples/three-gltf.html">WebGPU</a> · <a href="https://github.com/Ludicon/spark.js/blob/main/examples/three-gltf-gl.html">WebGL</a></p>
+        </li>
+        <li>
+          <a class="thumbnail" href="three-envmap.html"><img src="thumbnails/three-envmap.webp" width="480" height="300" loading="lazy" alt="" onerror="this.remove()" /></a>
+          <h3><a href="three-envmap.html">Compressed environment map using three.js</a></h3>
+          <p>Bakes an environment map into a compressed cube map, and uses it to light a metal sphere.</p>
+          <p class="links">Run: <a href="three-envmap.html">WebGPU</a> · <a href="three-envmap-gl.html">WebGL</a><br />Source: <a href="https://github.com/Ludicon/spark.js/blob/main/examples/three-envmap.html">WebGPU</a> · <a href="https://github.com/Ludicon/spark.js/blob/main/examples/three-envmap-gl.html">WebGL</a></p>
+        </li>
+        <li>
+          <a class="thumbnail" href="three-3d-tiles.html"><img src="thumbnails/three-3d-tiles.webp" width="480" height="300" loading="lazy" alt="" onerror="this.remove()" /></a>
+          <h3><a href="three-3d-tiles.html">3D Tiles example using three.js</a></h3>
+          <p>Streams Google Photorealistic 3D Tiles and compresses their textures on the fly.</p>
+          <p class="links">Run: <a href="three-3d-tiles.html" data-capture-requires="VITE_ION_KEY">WebGL</a><br />Source: <a href="https://github.com/Ludicon/spark.js/blob/main/examples/three-3d-tiles.html">WebGL</a></p>
+        </li>
+        <li>
+          <a class="thumbnail" href="compat.html"><img src="thumbnails/compat.webp" width="480" height="300" loading="lazy" alt="" onerror="this.remove()" /></a>
+          <h3><a href="compat.html">Compatibility mode example</a></h3>
+          <p>Runs Spark on a WebGPU compatibility mode device, when the browser supports it.</p>
+          <p class="links">Run: <a href="compat.html">WebGPU</a><br />Source: <a href="https://github.com/Ludicon/spark.js/blob/main/examples/compat.html">WebGPU</a></p>
+        </li>
+        <li>
+          <a class="thumbnail" href="svg.html"><img src="thumbnails/svg.webp" width="480" height="300" loading="lazy" alt="" onerror="this.remove()" /></a>
+          <h3><a href="svg.html">SVG example</a></h3>
+          <p>Rasterizes an SVG image and encodes it as a compressed texture.</p>
+          <p class="links">Run: <a href="svg.html">WebGPU</a><br />Source: <a href="https://github.com/Ludicon/spark.js/blob/main/examples/svg.html">WebGPU</a></p>
+        </li>
+        <li>
+          <a class="thumbnail" href="unaligned.html"><img src="thumbnails/unaligned.webp" width="480" height="300" loading="lazy" alt="" onerror="this.remove()" /></a>
+          <h3><a href="unaligned.html">Unaligned texture size example</a></h3>
+          <p>Encodes a texture whose size is not a multiple of the block size.</p>
+          <p class="links">Run: <a href="unaligned.html">WebGPU</a><br />Source: <a href="https://github.com/Ludicon/spark.js/blob/main/examples/unaligned.html">WebGPU</a></p>
+        </li>
     </ul>
   </body>
 </html>
