@@ -882,7 +882,7 @@ export class SparkGL {
       savedBaseLevel = gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL)
     } else {
       // Create or reuse input texture. A cached texture is only reused when it has exactly the
-      // same size as the image: generateMipmap and the encoders read the whole texture (edge
+      // same size as the image: the mipmap shader and the encoders read the whole texture (edge
       // blocks and mip filters fetch past the image extent), so a larger texture would bleed
       // the previous image into the result. See https://github.com/Ludicon/spark.js/issues/42.
       const needsSrcRealloc =
