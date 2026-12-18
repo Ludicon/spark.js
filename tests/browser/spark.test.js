@@ -1,5 +1,16 @@
 import { Spark } from "../../src/index.js"
-import { test, assert, skip, makeTestImage, makeSolidImage, makeTwoToneImage, makeNoiseImage, firstDifference } from "../harness.js"
+import {
+  test,
+  assert,
+  skip,
+  makeTestImage,
+  makeSolidImage,
+  makeTwoToneImage,
+  makeNoiseImage,
+  firstDifference,
+  makePixelImage,
+  boxNextLevel
+} from "../harness.js"
 
 async function createDevice() {
   const adapter = await navigator.gpu?.requestAdapter()
@@ -643,3 +654,66 @@ for (const options of [{ format: "rgb" }, { format: "rgb", srgb: true, mips: tru
     device.destroy()
   })
 }
+
+for (const mipmapFilter of [undefined, "box", "magic"]) {
+  test(`Spark: mipmaps of non power of two images use an exact box filter (${mipmapFilter ?? "default"})`, async () => {
+    const device = await createDevice()
+    const spark = await Spark.create(device)
+
+    await expectNoValidationErrors(device, async () => {
+      // A white column and a white row on black. The levels are 60x28, 30x14, 15x7, 7x3, 3x1.
+      const width = 60
+      const height = 28
+      const pixel = (x, y) => (x === 21 || y === 9 ? 255 : 0)
+      const image = await makePixelImage(width, height, (x, y) => [pixel(x, y), pixel(x, y), pixel(x, y), 255])
+      let reference = Float64Array.from({ length: width * height }, (_, i) => pixel(i % width, Math.floor(i / width)) / 255)
+
+      const texture = await spark.encodeTexture(image, { format: "rgb", generateMipmaps: true, mipmapFilter })
+      assert.equal(texture.mipLevelCount, 5)
+
+      let w = width
+      let h = height
+      for (let level = 1; level < texture.mipLevelCount; level++) {
+        reference = boxNextLevel(reference, w, h)
+        w = Math.floor(w / 2)
+        h = Math.floor(h / 2)
+        const pixels = await readTexture(device, texture, w, h, level)
+        for (let i = 0; i < w * h; i++) {
+          const expected = Math.round(reference[i] * 255)
+          assert.ok(
+            Math.abs(pixels[i * 4] - expected) <= 10,
+            `level ${level} texel (${i % w}, ${Math.floor(i / w)}) is ${pixels[i * 4]}, expected ${expected}`
+          )
+        }
+      }
+      texture.destroy()
+      spark.dispose()
+    })
+    device.destroy()
+  })
+}
+
+test("Spark: mipmaps of non power of two sRGB images with alpha are filtered in linear space", async () => {
+  const device = await createDevice()
+  const spark = await Spark.create(device)
+
+  await expectNoValidationErrors(device, async () => {
+    // Opaque black and white stripes: the average in linear space is 128 (188 when encoded as sRGB). readTexture returns the decoded, linear values: averaging the encoded values would give 55. The levels are 36x20, 18x10, 9x5, 4x2.
+    const image = await makePixelImage(36, 20, x => (x & 1 ? [255, 255, 255, 255] : [0, 0, 0, 255]))
+    const texture = await spark.encodeTexture(image, { format: "rgba", srgb: true, generateMipmaps: true })
+    assert.equal(texture.mipLevelCount, 4)
+    // Level 1 averages one black and one white column in every texel.
+    const pixels = await readTexture(device, texture, 18, 10, 1)
+    for (let y = 0; y < 10; y++) {
+      for (let x = 0; x < 18; x++) {
+        assertColor(pixelAt(pixels, 18, x, y), [128, 128, 128], `level 1 texel (${x}, ${y})`, 10)
+      }
+    }
+    // Level 2 is 9x5, every texel covers 2 columns or 2 rows, partially: just check it is not dark.
+    const level2 = await readTexture(device, texture, 9, 5, 2)
+    for (let i = 0; i < 9 * 5; i++) assert.ok(level2[i * 4] > 90, `level 2 texel ${i} is ${level2[i * 4]}`)
+    texture.destroy()
+    spark.dispose()
+  })
+  device.destroy()
+})

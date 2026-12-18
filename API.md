@@ -159,8 +159,8 @@ Loads an image and encodes it to a compressed GPU texture.
 
   - **`mipmapFilter`** (`string`)
     The filter to use for mipmap generation:
-    - `"box"` - Simple 2x2 box filter
-    - `"magic"` - Higher quality 4x4 filter with sharpening properties.
+    - `"box"` - Polyphase box filter that averages the area covered by each texel of the next level.
+    - `"magic"` - Higher quality 4x4 filter with sharpening properties. Only used for power of two sizes, other sizes fall back to `"box"`.
       Default: `"magic"`.
 
   - **`mipsAlphaScale`** (`number[]`)

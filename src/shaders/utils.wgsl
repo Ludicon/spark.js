@@ -48,6 +48,65 @@ fn normalize_vec4(c: vec4<f32>) -> vec4<f32> {
     }
 }
 
+// The weights of the 3 source texels that the destination texel i overlaps in one dimension. The weights are
+// the fraction of the footprint of the destination texel that each source texel covers. The footprint is
+// src / dst texels wide, and src is either 2 * dst or 2 * dst + 1, so it never touches more than 3 texels.
+// The computation uses integers, in units of 1 / dst texels. Returns the index of the first texel.
+fn area_weights(i: i32, src: i32, dst: i32, w: ptr<function, vec3f>) -> i32 {
+    let lo = i * src;
+    let hi = lo + src;
+    let first = lo / dst;
+    for (var k = 0; k < 3; k++) {
+        let a = max(lo, (first + k) * dst);
+        let b = min(hi, (first + k + 1) * dst);
+        (*w)[k] = f32(max(b - a, 0)) / f32(src);
+    }
+    return first;
+}
+
+// Clamp to edge, and decode the color if necessary.
+fn load_texel(p: vec2<i32>, size: vec2<i32>) -> vec4<f32> {
+    let c = textureLoad(src, clamp(p, vec2i(0), size - vec2i(1)), 0);
+    if ((params.colorMode & COLOR_SRGB_MANUAL) != 0u) {
+        return srgb_to_linear_vec4(c);
+    }
+    return c;
+}
+
+// Box filter that covers the whole footprint of the destination texel. For non power of two sizes that is
+// 3x3 texels, where the texels at the border are partially covered. This is the exact box filter, which is
+// the same as a polyphase filter with a box kernel. For even sizes the footprint is 2x2 texels.
+fn area_filter(id: vec2<i32>, srcSize: vec2<i32>, dstSize: vec2<i32>) -> vec4<f32> {
+    var wx: vec3f;
+    var wy: vec3f;
+    let first = vec2i(area_weights(id.x, srcSize.x, dstSize.x, &wx), area_weights(id.y, srcSize.y, dstSize.y, &wy));
+
+    let alpha = (params.colorMode & COLOR_ALPHA) != 0;
+    var sum = vec4f(0.0);
+    var plain = vec3f(0.0);
+    for (var j = 0; j < 3; j++) {
+        for (var i = 0; i < 3; i++) {
+            let w = wx[i] * wy[j];
+            if (w > 0.0) {
+                let c = load_texel(first + vec2i(i, j), srcSize);
+                // With alpha, weight the colors by their alpha.
+                sum += w * select(c, vec4f(c.rgb * c.a, c.a), alpha);
+                plain += w * c.rgb;
+            }
+        }
+    }
+
+    if (alpha) {
+        // Fully transparent areas keep the average of the colors.
+        if (sum.a > 1.0 / 256.0) {
+            sum = vec4f(sum.rgb / sum.a, sum.a);
+        } else {
+            sum = vec4f(plain, sum.a);
+        }
+    }
+    return sum;
+}
+
 @compute @workgroup_size(8, 8)
 fn mipmap(@builtin(global_invocation_id) id : vec3<u32>) {
     let dstSize = textureDimensions(dst).xy;
@@ -55,47 +114,11 @@ fn mipmap(@builtin(global_invocation_id) id : vec3<u32>) {
         return;
     }
 
-    let size_rcp = vec2f(1.0) / vec2f(dstSize);
+    // Keep the sampler in the layout, the other filters use it.
+    _ = smp;
 
-    // We take 4 samples explicitly in order to support alpha weighting and for slightly more correct
-    // results when using non multiple of two textures.
-    let uv0 = (vec2f(id.xy) + vec2f(0.25)) * size_rcp;
-    let uv1 = uv0 + 0.5 * size_rcp;
-
-    var color = vec4f(0.0);
-
-    if ((params.colorMode & COLOR_ALPHA) != 0) {
-        let c00 = textureSampleLevel(src, smp, vec2f(uv0.x, uv0.y), 0);
-        let c10 = textureSampleLevel(src, smp, vec2f(uv1.x, uv0.y), 0);
-        let c01 = textureSampleLevel(src, smp, vec2f(uv0.x, uv1.y), 0);
-        let c11 = textureSampleLevel(src, smp, vec2f(uv1.x, uv1.y), 0);
-
-        let a00 = c00.a;
-        let a10 = c10.a;
-        let a01 = c01.a;
-        let a11 = c11.a;
-        let a_sum = a00 + a10 + a01 + a11;
-
-        color.a = 0.25 * a_sum;
-        if (a_sum > 1.0 / 256.0) {
-            color.r = (c00.r * a00 + c10.r * a10 + c01.r * a01 + c11.r * a11) / a_sum;
-            color.g = (c00.g * a00 + c10.g * a10 + c01.g * a01 + c11.g * a11) / a_sum;
-            color.b = (c00.b * a00 + c10.b * a10 + c01.b * a01 + c11.b * a11) / a_sum;
-        } else {
-            color.r = 0.25 * (c00.r + c10.r + c01.r + c11.r);
-            color.g = 0.25 * (c00.g + c10.g + c01.g + c11.g);
-            color.b = 0.25 * (c00.b + c10.b + c01.b + c11.b);
-        }
-    }
-    else {
-        // For linear colors, we assume no alpha.
-        // @@ We could normalize/reconstruct normals before averaging.
-        color += textureSampleLevel(src, smp, vec2f(uv0.x, uv0.y), 0);
-        color += textureSampleLevel(src, smp, vec2f(uv1.x, uv0.y), 0);
-        color += textureSampleLevel(src, smp, vec2f(uv0.x, uv1.y), 0);
-        color += textureSampleLevel(src, smp, vec2f(uv1.x, uv1.y), 0);
-        color *= 0.25;
-    }
+    // @@ We could normalize/reconstruct normals before averaging.
+    var color = area_filter(vec2i(id.xy), vec2i(textureDimensions(src, 0)), vec2i(dstSize));
 
     // This would be the single sample implementation:
     // let uv = (vec2f(id.xy) + vec2f(0.5)) * size_rcp;
@@ -319,32 +342,30 @@ fn fullscreen_vs(@builtin(vertex_index) vertexIndex : u32) -> VSOutput {
 }
 
 @fragment
-fn mipmap_fs(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
+fn mipmap_fs(@builtin(position) pos : vec4<f32>, @location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
 
-    var color : vec4<f32>;
-    if ((params.colorMode & COLOR_SRGB_MANUAL) != 0u) {
-        // Compat-mode path: the texture is rgba8unorm holding sRGB-encoded bytes, so
-        // hardware bilinear would average in non-linear space. Tap the four source
-        // texels of the 2x2 box, decode each, average in linear, re-encode.
-        let srcSizeRcp = vec2f(1.0) / vec2f(textureDimensions(src, 0));
-        let uv00 = uv - 0.5 * srcSizeRcp;
-        let uv11 = uv + 0.5 * srcSizeRcp;
-        let c00 = srgb_to_linear_vec4(textureSampleLevel(src, smp, vec2(uv00.x, uv00.y), 0));
-        let c10 = srgb_to_linear_vec4(textureSampleLevel(src, smp, vec2(uv11.x, uv00.y), 0));
-        let c01 = srgb_to_linear_vec4(textureSampleLevel(src, smp, vec2(uv00.x, uv11.y), 0));
-        let c11 = srgb_to_linear_vec4(textureSampleLevel(src, smp, vec2(uv11.x, uv11.y), 0));
-        color = linear_to_srgb_vec4(0.25 * (c00 + c10 + c01 + c11));
-    } else {
-        // Instead of using level 0, we could pass the level as an argument, and reuse the same bindgroup
-        // for all mipmaps.
-        color = textureSampleLevel(src, smp, uv, 0);
-    }
+    // Keep the sampler in the layout, the other fragment shaders use it.
+    _ = smp;
+
+    let srcSize = vec2i(textureDimensions(src, 0));
+    let dstSize = max(srcSize / 2, vec2i(1));
+
+    // The texture is either an sRGB view that is decoded by the hardware, and the render target encodes, or a
+    // plain texture with sRGB bytes that we decode and encode here (COLOR_SRGB_MANUAL).
+    var color = area_filter(vec2i(pos.xy), srcSize, dstSize);
 
     if (params.colorMode == COLOR_NORMAL) {
         color = normalize_vec4(color);
+    } else {
+        if ((params.colorMode & COLOR_SRGB_MANUAL) != 0u) {
+            color = linear_to_srgb_vec4(color);
+        }
+        if ((params.colorMode & COLOR_ALPHA) != 0) {
+            color.a = color.a * params.alphaScale;
+        }
     }
 
-	return color;
+    return color;
 }
 
 @fragment
