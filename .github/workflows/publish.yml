@@ -1,0 +1,73 @@
+name: Publish to npm
+
+# Publishes the package when a version tag is pushed, see "Releasing" in DEVELOPMENT.md.
+#
+# The package is published with npm trusted publishing: there is no token, npm accepts the identity of this
+# workflow. It has to be configured once in the settings of the package on npmjs.com, with this repository and
+# the file name of this workflow (publish.yml), and it also adds provenance to the package.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write # Create the release.
+  id-token: write # Identity for trusted publishing.
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          # Trusted publishing needs npm 11.5.1 or newer, which comes with Node 24.
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          cache: "npm"
+
+      - name: Check that the tag matches the version of the package
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "The tag ${GITHUB_REF_NAME} does not match the version ${version} of package.json"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      # The browser tests need a GPU and the shader validation needs tint, so they are part of the manual checklist.
+      - name: Build library
+        run: npm run build
+
+      # Versions with a suffix, like 0.2.0-rc.1, are published with the next tag, and do not become the default
+      # version that npm installs. See "Releasing" in DEVELOPMENT.md.
+      - name: Publish to npm
+        run: |
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            npm publish --tag next --ignore-scripts
+          else
+            npm publish --ignore-scripts
+          fi
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # The section of the changelog of this version, without the links at the end of the file.
+          awk -v v="$version" '/^## \[/ { p = index($0, "[" v "]") > 0; next } /^\[[^]]+\]: / { p = 0 } p' CHANGELOG.md > notes.md
+          flags=()
+          if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
+          if [ -s notes.md ]; then
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md "${flags[@]}"
+          else
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes "${flags[@]}"
+          fi
