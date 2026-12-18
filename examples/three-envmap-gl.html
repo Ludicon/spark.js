@@ -100,7 +100,15 @@
           renderer.setRenderTarget(null)
 
           const input = { texture: renderer.properties.get(target.texture).__webglTexture, width: FACE_SIZE, height: FACE_SIZE }
-          await spark.encodeTexture(input, { ...ENCODE_OPTIONS, mips: true, outputTexture: output, outputLayer: face })
+          // Box filtered mips: the sharpening of the default filter is not meant for cube maps,
+          // whose faces are filtered one at a time.
+          await spark.encodeTexture(input, {
+            ...ENCODE_OPTIONS,
+            mips: true,
+            mipmapFilter: "box",
+            outputTexture: output,
+            outputLayer: face
+          })
 
           // Spark changes the GL state behind the back of three.js.
           renderer.resetState()
