@@ -66,7 +66,7 @@
   "license": "See LICENSE",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ludicon/spark.js.git"
+    "url": "git+https://github.com/Ludicon/spark.js.git"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
@@ -97,7 +97,7 @@
     "example": "examples"
   },
   "bugs": {
-    "url": "https://github.com/ludicon/spark.js/issues"
+    "url": "https://github.com/Ludicon/spark.js/issues"
   },
   "homepage": "https://ludicon.com/sparkjs"
 }
