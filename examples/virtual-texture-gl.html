@@ -1,0 +1,677 @@
+<!doctype html>
+<html>
+  <!-- prettier-ignore -->
+  <head>
+    <title>spark.js - Virtual texture example (WebGL)</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      body { margin: 0; font-family: sans-serif; background: #1a1a1a; overflow: hidden; }
+      canvas { display: block; touch-action: none; cursor: grab; }
+      canvas:active { cursor: grabbing; }
+      .overlay {
+        position: absolute;
+        padding: 6px 10px;
+        color: #eee;
+        font-size: 13px;
+        line-height: 1.5;
+        background: rgba(0, 0, 0, 0.6);
+        border-radius: 6px;
+        pointer-events: none;
+        white-space: pre;
+      }
+      #info { top: 8px; left: 8px; }
+      #atlas-label { padding: 2px 8px; }
+      #buttons {
+        position: absolute;
+        bottom: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        gap: 8px;
+      }
+      button {
+        padding: 5px 14px;
+        color: #eee;
+        font-size: 13px;
+        background: rgba(0, 0, 0, 0.6);
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      button:hover { background: rgba(60, 60, 60, 0.8); }
+      #error {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        padding: 2em;
+        max-width: 600px;
+        text-align: center;
+        background: rgba(255, 255, 255, 0.95);
+        border-radius: 10px;
+        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+      }
+    </style>
+  </head>
+
+  <body>
+    <canvas id="canvas"></canvas>
+    <div id="info" class="overlay"></div>
+    <div id="atlas-label" class="overlay">Atlas</div>
+    <div id="buttons">
+      <button id="reset">Reset view</button>
+      <button id="toggle-atlas">Atlas: on</button>
+    </div>
+    <script type="module">
+      import { SparkGL } from "@ludicon/spark.js"
+
+      // Virtual texturing with real-time compression, based on the Spark Unity example. This is the
+      // WebGL version of virtual-texture.html, see that file for the WebGPU one.
+      //
+      // A huge logical texture (a Mandelbrot set, 1,048,576 texels per side) is split into pages of
+      // 128x128 texels. Only the pages that are visible at the current zoom are resident, in a
+      // fixed-size compressed atlas. When a page comes into view, it is generated on the GPU,
+      // encoded by Spark straight into a free slot of the atlas (with `outputOrigin`), and
+      // recorded in an indirection texture, the page table, that the display shader uses to find
+      // the page in the atlas. The pages that are no longer visible are evicted, least recently
+      // used first. While a page is not resident, its coarser or finer relatives are shown.
+      //
+      // The point is the memory: the resident cache holds the pages as BC7, ASTC or ETC2 instead of
+      // RGBA8, so it fits 4 to 8 times more pages in the same space, and the pages are compressed
+      // as they are generated, which is the only option when the texture is procedural.
+      //
+      // Drag to pan, scroll or pinch to zoom.
+
+      const LOGICAL = 1048576 // Size of the logical texture, in texels. It is limited by f32 precision.
+      const PAGE = 128 // Size of a page, in texels.
+      const PAGES = LOGICAL / PAGE // Pages per side at mip 0.
+      const MAX_MIP = Math.log2(PAGES)
+      const FINER = 2 // The page table is built this many mips finer than the rendered mip.
+      const PT = 256 // Size of the page table, in cells. It is a window over the visible area.
+      const MIN_SCALE = 0.5 // Closest zoom, in texels per pixel: a texel is at most 2 pixels wide.
+      const MAX_TILES_PER_FRAME = 8 // The pages that do not fit in the budget stream in over the next frames.
+      const SUPERSAMPLE = 2 // Samples per axis when generating a page, to antialias the fractal.
+      const ENCODE_OPTIONS = { format: "rgb" }
+
+      // The region of the complex plane that the logical texture covers.
+      const RE0 = -2.1
+      const IM0 = -1.4
+      const SPAN = 2.8
+
+      function showError(message) {
+        const errorDiv = document.createElement("div")
+        errorDiv.id = "error"
+        errorDiv.innerHTML = `
+          <h1>Error</h1>
+          <p>${message}</p>
+        `
+        document.body.appendChild(errorDiv)
+      }
+
+      function formatBytes(n) {
+        if (n >= 2 ** 40) return (n / 2 ** 40).toFixed(1) + " TB"
+        if (n >= 2 ** 30) return (n / 2 ** 30).toFixed(1) + " GB"
+        if (n >= 2 ** 20) return (n / 2 ** 20).toFixed(1) + " MB"
+        return (n / 2 ** 10).toFixed(0) + " KB"
+      }
+
+      const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi)
+
+      // A triangle that covers the viewport. `vUv` is the position in the viewport, from the top left.
+      const vertexSource = `#version 300 es
+        out vec2 vUv;
+        void main() {
+          vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+          vUv = vec2(p.x, 1.0 - p.y);
+          gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+        }
+      `
+
+      // Generates one page of the Mandelbrot set. The fragment coordinates are the texel of the page, and
+      // the row 0 of the render target is the row 0 of the texture that Spark reads.
+      const generatorSource = `#version 300 es
+        precision highp float;
+        precision highp int;
+        uniform vec2 uOrigin;  // Complex coordinate of the center of the first texel.
+        uniform float uStep;   // Distance between texels, in the complex plane.
+        uniform int uIterations;
+        uniform int uSamples;
+        out vec4 fragColor;
+
+        vec3 mandelbrot(vec2 c) {
+          // Skip the main cardioid and the period 2 bulb.
+          float x = c.x - 0.25;
+          float q = x * x + c.y * c.y;
+          if (q * (q + x) < 0.25 * c.y * c.y || (c.x + 1.0) * (c.x + 1.0) + c.y * c.y < 0.0625) {
+            return vec3(0.0);
+          }
+          vec2 z = vec2(0.0);
+          float m2 = 0.0;
+          int i = 0;
+          bool escaped = false;
+          for (i = 0; i < uIterations; i++) {
+            z = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + c;
+            m2 = dot(z, z);
+            if (m2 > 65536.0) {
+              escaped = true;
+              break;
+            }
+          }
+          if (!escaped) return vec3(0.0);
+          // Smooth iteration count.
+          float s = float(i) + 1.0 - log2(0.5 * log2(m2));
+          // The palette wraps around, but it is indexed by the logarithm of the count, so that its
+          // frequency drops as the count grows. Near the boundary of the set the count changes fast
+          // from pixel to pixel, and a linear lookup would alias there. The lookup does not depend on
+          // the mip, so a page keeps its colors when a finer or coarser page takes over.
+          float t = 0.55 * log2(1.0 + max(s, 0.0));
+          return 0.5 + 0.5 * cos(6.28318 * (t + vec3(0.0, 0.15, 0.3)));
+        }
+
+        void main() {
+          vec2 texel = floor(gl_FragCoord.xy);
+          vec3 sum = vec3(0.0);
+          for (int sy = 0; sy < uSamples; sy++) {
+            for (int sx = 0; sx < uSamples; sx++) {
+              vec2 offset = (vec2(float(sx), float(sy)) + 0.5) / float(uSamples) - 0.5;
+              sum += mandelbrot(uOrigin + (texel + offset) * uStep);
+            }
+          }
+          fragColor = vec4(sum / float(uSamples * uSamples), 1.0);
+        }
+      `
+
+      // Displays the logical texture: finds the page of every pixel in the page table, and samples
+      // the atlas. All the positions are relative to the page table window, so that they stay
+      // small enough to be precise in f32, however deep the zoom is.
+      const displaySource = `#version 300 es
+        precision highp float;
+        precision highp int;
+        const float PAGE = ${PAGE}.0;
+
+        uniform vec2 uRel;              // Position of the top left pixel in the window, in texels of the page table level.
+        uniform float uTexelsPerPixel;
+        uniform float uAtlasTiles;
+        uniform vec2 uWindow;           // Size of the window, in cells.
+        uniform vec2 uOrigin;           // Position of the window, in cells of the page table level.
+        uniform float uHeight;          // Height of the canvas, in pixels.
+        uniform sampler2D uPageTable;
+        uniform sampler2D uAtlas;
+        out vec4 fragColor;
+
+        void main() {
+          // Window coordinates have the origin at the top left, fragment coordinates at the bottom left.
+          vec2 pos = vec2(gl_FragCoord.x, uHeight - gl_FragCoord.y);
+          vec2 t = (uRel + pos * uTexelsPerPixel) / PAGE;
+          vec2 cell = floor(t);
+          vec2 f = t - cell;
+          if (any(lessThan(cell, vec2(0.0))) || any(greaterThanEqual(cell, uWindow))) {
+            fragColor = vec4(0.05, 0.05, 0.05, 1.0);
+            return;
+          }
+          // x, y: slot in the atlas. z: how many mips coarser than the page table the page is.
+          vec4 entry = texelFetch(uPageTable, ivec2(cell), 0);
+          if (entry.a < 0.5) {
+            // Nothing resident here yet.
+            fragColor = vec4(0.12, 0.12, 0.14, 1.0);
+            return;
+          }
+          vec2 slot = round(entry.xy * 255.0);
+          uint k = uint(round(entry.z * 255.0));
+          // The part of the page that covers this cell.
+          uvec2 absolute = uvec2(cell + uOrigin);
+          vec2 sub = vec2(absolute & uvec2((1u << k) - 1u)) + f;
+          vec2 texel = clamp(sub / float(1u << k) * PAGE, vec2(0.5), vec2(PAGE - 0.5));
+          vec2 uv = (slot * PAGE + texel) / (uAtlasTiles * PAGE);
+          fragColor = vec4(textureLod(uAtlas, uv, 0.0).rgb, 1.0);
+        }
+      `
+
+      // Draws the whole atlas, as a thumbnail of the resident cache.
+      const atlasViewSource = `#version 300 es
+        precision highp float;
+        uniform sampler2D uAtlas;
+        in vec2 vUv;
+        out vec4 fragColor;
+        void main() {
+          fragColor = vec4(textureLod(uAtlas, vUv, 0.0).rgb, 1.0);
+        }
+      `
+
+      function compile(gl, type, source) {
+        const shader = gl.createShader(type)
+        gl.shaderSource(shader, source)
+        gl.compileShader(shader)
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+          throw new Error("Shader compile error: " + gl.getShaderInfoLog(shader))
+        }
+        return shader
+      }
+
+      function createProgram(gl, fragmentSource) {
+        const program = gl.createProgram()
+        gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, vertexSource))
+        gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, fragmentSource))
+        gl.linkProgram(program)
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+          throw new Error("Program link error: " + gl.getProgramInfoLog(program))
+        }
+        // Look up the uniforms by name.
+        const uniforms = {}
+        const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS)
+        for (let i = 0; i < count; i++) {
+          const { name } = gl.getActiveUniform(program, i)
+          uniforms[name] = gl.getUniformLocation(program, name)
+        }
+        return { program, uniforms }
+      }
+
+      function createTexture(gl, format, width, height, filter) {
+        const texture = gl.createTexture()
+        gl.bindTexture(gl.TEXTURE_2D, texture)
+        gl.texStorage2D(gl.TEXTURE_2D, 1, format, width, height)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+        return texture
+      }
+
+      // The number of pages per side of the atlas: enough for the largest window this screen can
+      // show, up to what the device allows.
+      function chooseAtlasTiles(maxDimension) {
+        const dpr = window.devicePixelRatio || 1
+        const needed = 1.5 * (Math.ceil((screen.width * dpr) / PAGE) + 1) * (Math.ceil((screen.height * dpr) / PAGE) + 1)
+        const maxTiles = Math.min(32, Math.floor(maxDimension / PAGE))
+        let tiles = Math.min(8, maxTiles)
+        while (tiles * tiles < needed && tiles * 2 <= maxTiles) tiles *= 2
+        return tiles
+      }
+
+      async function init() {
+        const canvas = document.getElementById("canvas")
+        const info = document.getElementById("info")
+        const atlasLabel = document.getElementById("atlas-label")
+        const gl = canvas.getContext("webgl2", { antialias: false, depth: false, stencil: false })
+
+        if (!gl) {
+          showError("WebGL2 is not supported. Please use a modern browser.")
+          return
+        }
+        canvas.addEventListener("webglcontextlost", event => {
+          event.preventDefault()
+          showError("The WebGL context was lost. Please reload the page.")
+        })
+
+        const spark = SparkGL.create(gl, { preload: [ENCODE_OPTIONS.format], cacheTempResources: true })
+
+        if (spark.getSupportedFormats().length === 0) {
+          showError("No compressed texture formats are supported on this device. Please try a different browser or device.")
+          return
+        }
+
+        // WebGL cannot query the properties of a texture, so we describe the atlas we allocate. Its
+        // format has to be the one the encoder will select.
+        const { format, sparkFormat, blockSize } = spark.resolveFormat(ENCODE_OPTIONS)
+        const atlasTiles = chooseAtlasTiles(gl.getParameter(gl.MAX_TEXTURE_SIZE))
+        const atlasSize = atlasTiles * PAGE
+        const atlasBytes = (atlasSize * atlasSize * blockSize) / 16
+        const slotCount = atlasTiles * atlasTiles
+
+        const atlas = createTexture(gl, format, atlasSize, atlasSize, gl.LINEAR)
+        const atlasOutput = { texture: atlas, width: atlasSize, height: atlasSize, mipmapCount: 1, format }
+
+        // The page table has one RGBA8 entry per cell of the window: the slot of the page in the atlas
+        // (x, y), and how many mips coarser than the table it is (z). An alpha of 0 means that
+        // nothing is resident.
+        const pageTable = createTexture(gl, gl.RGBA8, PT, PT, gl.NEAREST)
+        const pageTableData = new Uint8Array(PT * PT * 4)
+
+        // Every page is generated into this texture, and encoded from it. The commands run in order, and
+        // each encode is awaited before the next page is generated, so the texture is never overwritten
+        // before it has been read.
+        const scratch = createTexture(gl, gl.RGBA8, PAGE, PAGE, gl.NEAREST)
+        const scratchSource = { texture: scratch, width: PAGE, height: PAGE }
+        const scratchFramebuffer = gl.createFramebuffer()
+        gl.bindFramebuffer(gl.FRAMEBUFFER, scratchFramebuffer)
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, scratch, 0)
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+
+        const generator = createProgram(gl, generatorSource)
+        const display = createProgram(gl, displaySource)
+        const atlasView = createProgram(gl, atlasViewSource)
+
+        // Resident pages, by key. A key packs the mip and the position of the page.
+        const resident = new Map() // key -> { slot, frame }
+        const freeSlots = []
+        for (let i = slotCount - 1; i >= 0; i--) freeSlots.push(i)
+        const key = (mip, px, py) => (mip * PAGES + py) * PAGES + px
+        let frameNumber = 0
+
+        // Take a free slot, or evict the least recently used page that is not needed in this frame.
+        function allocSlot() {
+          if (freeSlots.length > 0) return freeSlots.pop()
+          let evict = -1
+          let oldest = Infinity
+          for (const [k, page] of resident) {
+            if (page.frame < frameNumber && page.frame < oldest) {
+              oldest = page.frame
+              evict = k
+            }
+          }
+          if (evict < 0) return -1
+          const slot = resident.get(evict).slot
+          resident.delete(evict)
+          return slot
+        }
+
+        // Generate a page, and encode it into its slot of the atlas.
+        async function loadPage(mip, px, py, slot) {
+          const texel = 2 ** mip // Size of a texel of this mip, in logical texels.
+          gl.bindFramebuffer(gl.FRAMEBUFFER, scratchFramebuffer)
+          gl.viewport(0, 0, PAGE, PAGE)
+          gl.useProgram(generator.program)
+          gl.uniform2f(
+            generator.uniforms.uOrigin,
+            RE0 + (((px * PAGE + 0.5) * texel) / LOGICAL) * SPAN,
+            IM0 + (((py * PAGE + 0.5) * texel) / LOGICAL) * SPAN
+          )
+          gl.uniform1f(generator.uniforms.uStep, (texel * SPAN) / LOGICAL)
+          // Zooming in needs more iterations to resolve the detail.
+          gl.uniform1i(generator.uniforms.uIterations, Math.round(256 + 50 * (MAX_MIP - mip)))
+          gl.uniform1i(generator.uniforms.uSamples, SUPERSAMPLE)
+          gl.drawArrays(gl.TRIANGLES, 0, 3)
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+
+          await spark.encodeTexture(scratchSource, {
+            ...ENCODE_OPTIONS,
+            outputTexture: atlasOutput,
+            outputOrigin: { x: (slot % atlasTiles) * PAGE, y: Math.floor(slot / atlasTiles) * PAGE }
+          })
+        }
+
+        // The view: the logical position at the center of the canvas, and the scale in logical texels per
+        // device pixel. The scale animates towards the target.
+        const view = { x: LOGICAL / 2, y: LOGICAL / 2, scale: 1, target: 1, anchor: null }
+        const fitScale = () => LOGICAL / Math.min(canvas.width, canvas.height)
+
+        function resetView() {
+          view.x = view.y = LOGICAL / 2
+          view.scale = view.target = fitScale()
+          view.anchor = null
+        }
+
+        function resize() {
+          const dpr = window.devicePixelRatio || 1
+          canvas.style.width = window.innerWidth + "px"
+          canvas.style.height = window.innerHeight + "px"
+          canvas.width = Math.round(window.innerWidth * dpr)
+          canvas.height = Math.round(window.innerHeight * dpr)
+          view.target = Math.min(view.target, fitScale())
+          view.scale = Math.min(view.scale, fitScale())
+        }
+        window.addEventListener("resize", resize)
+        resize()
+        resetView()
+
+        // Keep the logical position `anchor` under the pixel (sx, sy) while the scale changes.
+        function setAnchor(sx, sy) {
+          view.anchor = {
+            sx,
+            sy,
+            lx: view.x + (sx - canvas.width / 2) * view.scale,
+            ly: view.y + (sy - canvas.height / 2) * view.scale
+          }
+        }
+
+        function zoomTo(scale) {
+          view.target = clamp(scale, MIN_SCALE, fitScale())
+        }
+
+        canvas.addEventListener(
+          "wheel",
+          event => {
+            event.preventDefault()
+            const dpr = canvas.width / window.innerWidth
+            const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY
+            setAnchor(event.offsetX * dpr, event.offsetY * dpr)
+            zoomTo(view.target * Math.exp(delta * 0.0015))
+          },
+          { passive: false }
+        )
+
+        // One pointer pans, two pointers pan and pinch.
+        const pointers = new Map()
+        canvas.addEventListener("pointerdown", event => {
+          canvas.setPointerCapture(event.pointerId)
+          pointers.set(event.pointerId, { x: event.offsetX, y: event.offsetY })
+        })
+        canvas.addEventListener("pointermove", event => {
+          const pointer = pointers.get(event.pointerId)
+          if (!pointer) return
+          const dpr = canvas.width / window.innerWidth
+          const others = [...pointers].filter(([id]) => id !== event.pointerId).map(([, p]) => p)
+          if (others.length === 0) {
+            view.x -= (event.offsetX - pointer.x) * dpr * view.scale
+            view.y -= (event.offsetY - pointer.y) * dpr * view.scale
+            view.anchor = null
+          } else {
+            const other = others[0]
+            const oldMid = { x: (pointer.x + other.x) / 2, y: (pointer.y + other.y) / 2 }
+            const newMid = { x: (event.offsetX + other.x) / 2, y: (event.offsetY + other.y) / 2 }
+            const oldDistance = Math.hypot(pointer.x - other.x, pointer.y - other.y)
+            const newDistance = Math.hypot(event.offsetX - other.x, event.offsetY - other.y)
+            // The logical position under the old midpoint ends up under the new one.
+            const lx = view.x + (oldMid.x * dpr - canvas.width / 2) * view.scale
+            const ly = view.y + (oldMid.y * dpr - canvas.height / 2) * view.scale
+            if (oldDistance > 0 && newDistance > 0) {
+              view.scale = view.target = clamp(view.scale * (oldDistance / newDistance), MIN_SCALE, fitScale())
+            }
+            view.x = lx - (newMid.x * dpr - canvas.width / 2) * view.scale
+            view.y = ly - (newMid.y * dpr - canvas.height / 2) * view.scale
+            view.anchor = null
+          }
+          pointer.x = event.offsetX
+          pointer.y = event.offsetY
+        })
+        const release = event => pointers.delete(event.pointerId)
+        canvas.addEventListener("pointerup", release)
+        canvas.addEventListener("pointercancel", release)
+
+        let showAtlas = true
+        const atlasButton = document.getElementById("toggle-atlas")
+        function toggleAtlas() {
+          showAtlas = !showAtlas
+          atlasButton.textContent = `Atlas: ${showAtlas ? "on" : "off"}`
+        }
+        atlasButton.addEventListener("click", toggleAtlas)
+        document.getElementById("reset").addEventListener("click", resetView)
+        window.addEventListener("keydown", event => {
+          if (event.code === "KeyR") resetView()
+          if (event.code === "KeyA") toggleAtlas()
+        })
+
+        let mip = 0
+        let pagesThisFrame = 0
+        let smoothedDelta = 16
+        let lastTime = performance.now()
+
+        // Resolve the cell (cx, cy) of the page table level `mid` to the resident page that is closest to
+        // the rendered mip `m`: that mip first, then coarser ones, then finer ones. `k` is how many mips
+        // coarser than `mid` the page is, which tells the shader what part of it to show.
+        function resolve(mid, m, cx, cy) {
+          const tryAt = level => {
+            const k = level - mid
+            const page = resident.get(key(level, cx >> k, cy >> k))
+            if (!page) return null
+            page.frame = frameNumber // Keep the displayed pages alive, fallbacks included.
+            return { slot: page.slot, k }
+          }
+          let found = tryAt(m)
+          for (let level = m + 1; !found && level <= MAX_MIP; level++) found = tryAt(level)
+          for (let level = m - 1; !found && level >= mid; level--) found = tryAt(level)
+          return found
+        }
+
+        async function frame(now) {
+          const dt = Math.min((now - lastTime) / 1000, 0.1)
+          smoothedDelta += (now - lastTime - smoothedDelta) * 0.05
+          lastTime = now
+          frameNumber++
+
+          // Animate the zoom, keeping the anchor in place.
+          const w = canvas.width
+          const h = canvas.height
+          view.target = clamp(view.target, MIN_SCALE, fitScale())
+          const t = 1 - Math.exp(-dt * 14)
+          view.scale = Math.exp(Math.log(view.scale) + (Math.log(view.target) - Math.log(view.scale)) * t)
+          if (Math.abs(Math.log(view.scale / view.target)) < 1e-4) view.scale = view.target
+          if (view.anchor) {
+            view.x = view.anchor.lx - (view.anchor.sx - w / 2) * view.scale
+            view.y = view.anchor.ly - (view.anchor.sy - h / 2) * view.scale
+          }
+          view.x = clamp(view.x, 0, LOGICAL)
+          view.y = clamp(view.y, 0, LOGICAL)
+          const scale = view.scale
+
+          // The visible area, in logical texels.
+          const left = view.x - (w / 2) * scale
+          const right = view.x + (w / 2) * scale
+          const top = view.y - (h / 2) * scale
+          const bottom = view.y + (h / 2) * scale
+
+          // The range of pages that cover the visible area at a mip.
+          const pageRange = m => {
+            const size = PAGE * 2 ** m
+            const last = PAGES / 2 ** m - 1
+            return {
+              x0: clamp(Math.floor(left / size), 0, last),
+              x1: clamp(Math.floor(right / size), 0, last),
+              y0: clamp(Math.floor(top / size), 0, last),
+              y1: clamp(Math.floor(bottom / size), 0, last)
+            }
+          }
+
+          // Render at the mip that keeps texels close to 1:1 with pixels, or the finest one whose
+          // visible pages fit in half of the atlas, leaving room for the fallbacks.
+          mip = clamp(Math.round(Math.log2(scale)), 0, MAX_MIP)
+          while (mip < MAX_MIP) {
+            const r = pageRange(mip)
+            if ((r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1) <= slotCount / 2) break
+            mip++
+          }
+          const mid = Math.max(0, mip - FINER)
+
+          // Touch the pages that are resident, and collect the ones that are missing, nearest to the
+          // center first. The touch happens before any allocation, so that no visible page is evicted.
+          const r = pageRange(mip)
+          const missing = []
+          const pageSize = PAGE * 2 ** mip
+          for (let py = r.y0; py <= r.y1; py++) {
+            for (let px = r.x0; px <= r.x1; px++) {
+              const page = resident.get(key(mip, px, py))
+              if (page) page.frame = frameNumber
+              else missing.push({ px, py, distance: Math.hypot((px + 0.5) * pageSize - view.x, (py + 0.5) * pageSize - view.y) })
+            }
+          }
+          missing.sort((a, b) => a.distance - b.distance)
+
+          pagesThisFrame = 0
+          for (const { px, py } of missing) {
+            if (pagesThisFrame >= MAX_TILES_PER_FRAME) break
+            const slot = allocSlot()
+            if (slot < 0) break // Every page of the atlas is in use, the rest will have to wait.
+            await loadPage(mip, px, py, slot)
+            resident.set(key(mip, px, py), { slot, frame: frameNumber })
+            pagesThisFrame++
+          }
+
+          // Build the page table, which covers a window of at most PT cells at the level `mid`.
+          const midSize = PAGE * 2 ** mid
+          const cells = PAGES / 2 ** mid
+          const cx0 = clamp(Math.floor(left / midSize), 0, cells - 1)
+          const cy0 = clamp(Math.floor(top / midSize), 0, cells - 1)
+          const cx1 = Math.min(clamp(Math.floor(right / midSize), 0, cells - 1), cx0 + PT - 1)
+          const cy1 = Math.min(clamp(Math.floor(bottom / midSize), 0, cells - 1), cy0 + PT - 1)
+          pageTableData.fill(0)
+          for (let cy = cy0; cy <= cy1; cy++) {
+            for (let cx = cx0; cx <= cx1; cx++) {
+              const found = resolve(mid, mip, cx, cy)
+              if (found) {
+                const i = ((cy - cy0) * PT + (cx - cx0)) * 4
+                pageTableData[i] = found.slot % atlasTiles
+                pageTableData[i + 1] = Math.floor(found.slot / atlasTiles)
+                pageTableData[i + 2] = found.k
+                pageTableData[i + 3] = 255
+              }
+            }
+          }
+
+          // SparkGL restores the state that it found, but the page table and the atlas are bound by us.
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+          gl.activeTexture(gl.TEXTURE0)
+          gl.bindTexture(gl.TEXTURE_2D, pageTable)
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, PT, PT, gl.RGBA, gl.UNSIGNED_BYTE, pageTableData)
+          gl.activeTexture(gl.TEXTURE1)
+          gl.bindTexture(gl.TEXTURE_2D, atlas)
+
+          gl.viewport(0, 0, w, h)
+          gl.clearColor(0.05, 0.05, 0.05, 1)
+          gl.clear(gl.COLOR_BUFFER_BIT)
+
+          const texelsPerMidTexel = 2 ** mid
+          gl.useProgram(display.program)
+          gl.uniform2f(display.uniforms.uRel, left / texelsPerMidTexel - cx0 * PAGE, top / texelsPerMidTexel - cy0 * PAGE)
+          gl.uniform1f(display.uniforms.uTexelsPerPixel, scale / texelsPerMidTexel)
+          gl.uniform1f(display.uniforms.uAtlasTiles, atlasTiles)
+          gl.uniform2f(display.uniforms.uWindow, cx1 - cx0 + 1, cy1 - cy0 + 1)
+          gl.uniform2f(display.uniforms.uOrigin, cx0, cy0)
+          gl.uniform1f(display.uniforms.uHeight, h)
+          gl.uniform1i(display.uniforms.uPageTable, 0)
+          gl.uniform1i(display.uniforms.uAtlas, 1)
+          gl.drawArrays(gl.TRIANGLES, 0, 3)
+
+          const dpr = w / window.innerWidth
+          if (showAtlas) {
+            const side = Math.floor(Math.min(220 * dpr, w * 0.35, h * 0.5))
+            const x = w - side - Math.round(8 * dpr)
+            const y = Math.round(34 * dpr) // From the top of the canvas.
+            gl.viewport(x, h - y - side, side, side)
+            gl.useProgram(atlasView.program)
+            gl.uniform1i(atlasView.uniforms.uAtlas, 1)
+            gl.drawArrays(gl.TRIANGLES, 0, 3)
+            atlasLabel.style.display = ""
+            atlasLabel.style.top = "8px"
+            atlasLabel.style.left = "auto"
+            atlasLabel.style.right = "8px"
+            atlasLabel.textContent = `Atlas ${atlasSize}x${atlasSize}`
+          } else {
+            atlasLabel.style.display = "none"
+          }
+
+          info.textContent =
+            `Virtual texture: ${LOGICAL.toLocaleString("en-US")}x${LOGICAL.toLocaleString("en-US")} (${formatBytes(LOGICAL * LOGICAL * 4)} as RGBA8)\n` +
+            `Atlas: ${atlasSize}x${atlasSize} ${sparkFormat} (${formatBytes(atlasBytes)}, ${formatBytes(atlasSize * atlasSize * 4)} as RGBA8)\n` +
+            `Pages: ${resident.size} of ${slotCount} resident, ${pagesThisFrame} encoded this frame, mip ${mip}\n` +
+            `${(1000 / smoothedDelta).toFixed(0)} FPS`
+        }
+
+        function loop(now) {
+          frame(now).then(
+            () => requestAnimationFrame(loop),
+            error => {
+              console.error("Frame error:", error)
+              showError(`Rendering failed: ${error.message}`)
+            }
+          )
+        }
+        requestAnimationFrame(loop)
+      }
+
+      init().catch(error => {
+        console.error("Initialization error:", error)
+        showError(`Initialization failed: ${error.message}`)
+      })
+    </script>
+  </body>
+</html>
