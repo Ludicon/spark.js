@@ -72,41 +72,81 @@ export function resolveMipmapCount(options, width, height) {
  * that many levels, have room for all the encoded levels and contain the layer, and a mismatch
  * throws.
  *
- * Returns { reuse, outputMipLevel, outputLayer }.
+ * `outputOrigin` ({ x, y }, in texels) writes the encode into a rectangle of the output level
+ * instead of the whole level, to fill an atlas. It selects the strict mode too, but the level
+ * only has to contain the rectangle: it is not required to be the size of the encode. The origin
+ * is in texels of the level selected by outputMipLevel, and has to be aligned to the 4x4 blocks
+ * there. The encode cannot generate mipmaps: the levels of an atlas are written one at a time.
+ *
+ * Returns { reuse, outputMipLevel, outputLayer, outputOriginX, outputOriginY }.
  */
 export function resolveOutputTexture(options, existing, expected) {
   const outputMipLevel = options.outputMipLevel ?? 0
   const outputLayer = options.outputLayer ?? 0
-  const strict = options.outputMipLevel !== undefined || options.outputLayer !== undefined
+  const origin = options.outputOrigin
+  const strict = options.outputMipLevel !== undefined || options.outputLayer !== undefined || origin !== undefined
   if (!Number.isInteger(outputMipLevel) || outputMipLevel < 0) {
     throw new Error(`outputMipLevel must be a non-negative integer, got ${outputMipLevel}`)
   }
   if (!Number.isInteger(outputLayer) || outputLayer < 0) {
     throw new Error(`outputLayer must be a non-negative integer, got ${outputLayer}`)
   }
+  let outputOriginX = 0
+  let outputOriginY = 0
+  if (origin !== undefined) {
+    if (origin === null || typeof origin !== "object" || Array.isArray(origin)) {
+      throw new Error("outputOrigin must be an object with x and y")
+    }
+    outputOriginX = origin.x ?? 0
+    outputOriginY = origin.y ?? 0
+    for (const [name, value] of [
+      ["x", outputOriginX],
+      ["y", outputOriginY]
+    ]) {
+      if (!Number.isInteger(value) || value < 0) {
+        throw new Error(`outputOrigin.${name} must be a non-negative integer, got ${value}`)
+      }
+      if (value % 4 !== 0) {
+        throw new Error(`outputOrigin.${name} must be a multiple of the block size (4), got ${value}`)
+      }
+    }
+    if (expected.encodedMipmapCount > 1) {
+      throw new Error("outputOrigin cannot be combined with mipmap generation: encode each level with its own outputMipLevel and outputOrigin")
+    }
+  }
   if (strict && !existing) {
-    throw new Error(`${options.outputMipLevel !== undefined ? "outputMipLevel" : "outputLayer"} requires an outputTexture`)
+    const name = origin !== undefined ? "outputOrigin" : options.outputMipLevel !== undefined ? "outputMipLevel" : "outputLayer"
+    throw new Error(`${name} requires an outputTexture`)
   }
 
   const layerCount = existing?.layerCount ?? 1
+  const levelWidth = existing ? Math.max(1, existing.width >> outputMipLevel) : 0
+  const levelHeight = existing ? Math.max(1, existing.height >> outputMipLevel) : 0
+  const fits =
+    origin !== undefined
+      ? levelWidth >= outputOriginX + expected.width && levelHeight >= outputOriginY + expected.height
+      : levelWidth === expected.width && levelHeight === expected.height
   const reuse =
     Boolean(existing) &&
     existing.format === expected.format &&
-    Math.max(1, existing.width >> outputMipLevel) === expected.width &&
-    Math.max(1, existing.height >> outputMipLevel) === expected.height &&
+    fits &&
     (strict
       ? existing.mipLevelCount >= outputMipLevel + expected.encodedMipmapCount && layerCount > outputLayer
       : existing.mipLevelCount === expected.mipmapCount && layerCount === 1)
 
   if (strict && !reuse) {
+    const rect =
+      origin !== undefined
+        ? `contain the ${expected.width}x${expected.height} rectangle at (${outputOriginX}, ${outputOriginY})`
+        : `be ${expected.width}x${expected.height}`
     throw new Error(
-      `outputTexture does not fit the encode: mip level ${outputMipLevel} of layer ${outputLayer} must be ` +
-        `${expected.width}x${expected.height} in format ${expected.format} with at least ` +
+      `outputTexture does not fit the encode: mip level ${outputMipLevel} of layer ${outputLayer} must ${rect} ` +
+        `in format ${expected.format} with at least ` +
         `${expected.encodedMipmapCount} levels below it, got a ${existing.width}x${existing.height} ` +
         `${existing.format} texture with ${existing.mipLevelCount} levels and ${layerCount} layers`
     )
   }
-  return { reuse, outputMipLevel, outputLayer }
+  return { reuse, outputMipLevel, outputLayer, outputOriginX, outputOriginY }
 }
 
 export function assert(condition, message) {

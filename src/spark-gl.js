@@ -798,14 +798,16 @@ export class SparkGL {
     }
     const outputLayerCount = outputTarget === "cube" ? 6 : outputTarget === "2d-array" ? (outputDesc.layerCount ?? 1) : 1
     const outputIsLayered = outputTarget !== "2d"
-    const layerSelected = options.outputMipLevel !== undefined || options.outputLayer !== undefined
+    const layerSelected = options.outputMipLevel !== undefined || options.outputLayer !== undefined || options.outputOrigin !== undefined
 
     // Without outputMipLevel or outputLayer the texture is only a hint, and a layered texture
     // can never be reused as a plain 2D result.
     const {
       reuse: reuseOutput,
       outputMipLevel,
-      outputLayer
+      outputLayer,
+      outputOriginX,
+      outputOriginY
     } = resolveOutputTexture(
       options,
       outputDesc && (!outputIsLayered || layerSelected)
@@ -1086,11 +1088,23 @@ export class SparkGL {
       // Copy pixel buffer object to compressed texture at the current mip level
       gl.bindTexture(dstTarget, compressedTexture)
       if (dstTarget === gl.TEXTURE_2D_ARRAY) {
-        gl.compressedTexSubImage3D(dstTarget, outputMipLevel + mipLevel, 0, 0, outputLayer, mipWidth, mipHeight, 1, glFormat, mipSize, 0)
+        gl.compressedTexSubImage3D(
+          dstTarget,
+          outputMipLevel + mipLevel,
+          outputOriginX,
+          outputOriginY,
+          outputLayer,
+          mipWidth,
+          mipHeight,
+          1,
+          glFormat,
+          mipSize,
+          0
+        )
       } else {
         // Cube map faces are addressed by target, in layer order.
         const faceTarget = dstTarget === gl.TEXTURE_CUBE_MAP ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + outputLayer : dstTarget
-        gl.compressedTexSubImage2D(faceTarget, outputMipLevel + mipLevel, 0, 0, mipWidth, mipHeight, glFormat, mipSize, 0)
+        gl.compressedTexSubImage2D(faceTarget, outputMipLevel + mipLevel, outputOriginX, outputOriginY, mipWidth, mipHeight, glFormat, mipSize, 0)
       }
     }
 

@@ -195,6 +195,24 @@ export interface SparkEncodeOptions {
    * @default undefined (layer 0, with `outputTexture` treated as a hint)
    */
   outputLayer?: number
+
+  /**
+   * Position, in texels, of the top left corner of the rectangle of `outputTexture` that receives
+   * the encode. Use it to fill a texture atlas, for example the pages of a virtual texture,
+   * with several encodes. The rest of the texture is left untouched. `x` and `y` default to 0.
+   *
+   * The origin is in texels of the level selected by `outputMipLevel` (level 0 by default) of the
+   * layer selected by `outputLayer`. Both coordinates have to be multiples of the block size (4),
+   * and the rectangle, which has the size of the encode, has to fit inside that level. Mipmaps
+   * cannot be generated into a rectangle (`mips` throws): to fill the levels of an atlas, encode
+   * each tile once per level, with `outputMipLevel` and the origin of the tile in that level.
+   *
+   * When specified, `outputTexture` is required and validated: it can be larger than the encode,
+   * but its format has to match, otherwise `encodeTexture` throws.
+   *
+   * @default undefined (the encode fills the whole level, with `outputTexture` treated as a hint)
+   */
+  outputOrigin?: { x?: number; y?: number }
 }
 
 /**

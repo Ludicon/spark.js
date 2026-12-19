@@ -605,6 +605,7 @@ class Spark {
    *        Mip level of outputTexture that receives level 0 of the encode.
    *
    * @param {number} [options.outputLayer]
+   * @param {{x?: number, y?: number}} [options.outputOrigin]
    *        Array layer of outputTexture that receives the encode, for texture arrays and cube
    *        maps (faces in the order +X, -X, +Y, -Y, +Z, -Z). When specified, outputTexture is
    *        required and must be a 2D texture with that layer.
@@ -698,7 +699,9 @@ class Spark {
     const {
       reuse: reuseOutput,
       outputMipLevel,
-      outputLayer
+      outputLayer,
+      outputOriginX,
+      outputOriginY
     } = resolveOutputTexture(
       options,
       options.outputTexture
@@ -972,7 +975,7 @@ class Spark {
         {
           texture: outputTexture,
           mipLevel: outputMipLevel + m,
-          origin: { x: 0, y: 0, z: outputLayer }
+          origin: { x: outputOriginX, y: outputOriginY, z: outputLayer }
         },
         {
           width: bufferRanges[m].bw * 4,

@@ -122,6 +122,16 @@ test("Spark: allocateMipmaps avoids reallocation when mipmaps are requested late
 })
 
 // Decode one mip level of a compressed texture to RGBA8 by sampling it in a render pass.
+// Copy a w x h rectangle out of RGBA pixels that are `stride` texels wide.
+function cropRGBA(pixels, stride, x, y, w, h) {
+  const out = new Uint8Array(w * h * 4)
+  for (let row = 0; row < h; row++) {
+    const start = ((y + row) * stride + x) * 4
+    out.set(pixels.subarray(start, start + w * 4), row * w * 4)
+  }
+  return out
+}
+
 async function readTexture(device, texture, width, height, level = 0, layer = 0) {
   const module = device.createShaderModule({
     code: `
@@ -568,6 +578,171 @@ test("Spark: outputLayer validates the output texture", async () => {
     assert.ok(fresh !== array, "a layered hint should allocate a fresh texture")
 
     for (const texture of [single, array, fresh]) texture.destroy()
+    spark.dispose()
+  })
+  device.destroy()
+})
+
+// A texture atlas is filled one rectangle per encode.
+test("Spark: outputOrigin fills the tiles of an atlas", async () => {
+  const device = await createDevice()
+  const options = { format: "rgb" }
+  const tile = 16
+  const origins = [
+    { x: 0, y: 0 },
+    { x: 16, y: 0 },
+    { x: 0, y: 16 },
+    { x: 16, y: 16 }
+  ]
+  const images = await Promise.all(origins.map((_, i) => makeNoiseImage(tile, tile, i + 1)))
+  const replacement = await makeNoiseImage(tile, tile, 99)
+
+  await expectNoValidationErrors(device, async () => {
+    const spark = await Spark.create(device)
+    const refs = []
+    for (const image of images) refs.push(await spark.encodeTexture(image, options))
+    const replacementRef = await spark.encodeTexture(replacement, options)
+
+    const atlas = device.createTexture({
+      size: [32, 32],
+      format: refs[0].format,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+    })
+
+    // Fill the tiles in reverse order.
+    for (let i = origins.length - 1; i >= 0; i--) {
+      const result = await spark.encodeTexture(images[i], { ...options, outputTexture: atlas, outputOrigin: origins[i] })
+      assert.equal(result, atlas, `tile ${i} did not write into the atlas`)
+    }
+
+    const check = async (expectedRefs, label) => {
+      const pixels = await readTexture(device, atlas, 32, 32)
+      for (let i = 0; i < origins.length; i++) {
+        const actual = cropRGBA(pixels, 32, origins[i].x, origins[i].y, tile, tile)
+        const expected = await readTexture(device, expectedRefs[i], tile, tile)
+        const diff = firstDifference(actual, expected)
+        assert.ok(!diff, `${label}: tile ${i}: ${diff}`)
+      }
+    }
+    await check(refs, "initial")
+
+    // Overwriting one tile leaves the others untouched.
+    await spark.encodeTexture(replacement, { ...options, outputTexture: atlas, outputOrigin: origins[1] })
+    await check([refs[0], replacementRef, refs[2], refs[3]], "after overwrite")
+
+    for (const texture of [...refs, replacementRef, atlas]) texture.destroy()
+    spark.dispose()
+  })
+  device.destroy()
+})
+
+// The mip levels of an atlas are written one tile at a time, with the origin in texels of the level.
+test("Spark: outputOrigin and outputMipLevel fill the levels of an atlas", async () => {
+  const device = await createDevice()
+  const options = { format: "rgb" }
+  const origins = [
+    { x: 0, y: 0 },
+    { x: 16, y: 0 },
+    { x: 0, y: 16 },
+    { x: 16, y: 16 }
+  ]
+  const levels = 3 // The atlas is 32x32, 16x16 and 8x8, and the tiles are 16x16, 8x8 and 4x4.
+
+  await expectNoValidationErrors(device, async () => {
+    const spark = await Spark.create(device)
+    const refs = []
+    const first = await spark.encodeTexture(await makeNoiseImage(16, 16, 1), options)
+    const atlas = device.createTexture({
+      size: [32, 32],
+      mipLevelCount: levels,
+      format: first.format,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+    })
+    first.destroy()
+
+    // refs[level][tile] is the image encoded on its own.
+    for (let level = 0; level < levels; level++) {
+      const size = 16 >> level
+      refs.push([])
+      for (let i = 0; i < origins.length; i++) {
+        const image = await makeNoiseImage(size, size, 10 * level + i + 1)
+        refs[level].push({ image, texture: await spark.encodeTexture(image, options) })
+      }
+    }
+
+    // Fill the levels from the smallest, and the tiles in reverse order.
+    for (let level = levels - 1; level >= 0; level--) {
+      for (let i = origins.length - 1; i >= 0; i--) {
+        const outputOrigin = { x: origins[i].x >> level, y: origins[i].y >> level }
+        const result = await spark.encodeTexture(refs[level][i].image, { ...options, outputTexture: atlas, outputMipLevel: level, outputOrigin })
+        assert.equal(result, atlas, `level ${level} tile ${i} did not write into the atlas`)
+      }
+    }
+
+    for (let level = 0; level < levels; level++) {
+      const size = 32 >> level
+      const tile = 16 >> level
+      const pixels = await readTexture(device, atlas, size, size, level)
+      for (let i = 0; i < origins.length; i++) {
+        const actual = cropRGBA(pixels, size, origins[i].x >> level, origins[i].y >> level, tile, tile)
+        const expected = await readTexture(device, refs[level][i].texture, tile, tile)
+        const diff = firstDifference(actual, expected)
+        assert.ok(!diff, `level ${level} tile ${i}: ${diff}`)
+      }
+    }
+
+    // The origin is in texels of the selected level, and has to fit in it and be block aligned there.
+    const small = refs[1][0].image // 8x8
+    const encode = extra => spark.encodeTexture(small, { ...options, ...extra })
+    await assert.rejects(encode({ outputTexture: atlas, outputMipLevel: 1, outputOrigin: { x: 12, y: 0 } }), /does not fit/)
+    await assert.rejects(encode({ outputTexture: atlas, outputMipLevel: 1, outputOrigin: { x: 2, y: 0 } }), /multiple of the block size/)
+    assert.equal(await encode({ outputTexture: atlas, outputMipLevel: 1, outputOrigin: { x: 8, y: 8 } }), atlas)
+    // Mipmaps cannot be generated into a rectangle, even with an explicit level.
+    await assert.rejects(
+      encode({ outputTexture: atlas, outputMipLevel: 0, outputOrigin: { x: 0, y: 0 }, mips: true }),
+      /cannot be combined with mipmap generation/
+    )
+
+    for (const { texture } of refs.flat()) texture.destroy()
+    atlas.destroy()
+    spark.dispose()
+  })
+  device.destroy()
+})
+
+test("Spark: outputOrigin validates the output texture", async () => {
+  const device = await createDevice()
+  const options = { format: "rgb" }
+
+  await expectNoValidationErrors(device, async () => {
+    const spark = await Spark.create(device)
+    const image = await makeNoiseImage(16, 16, 1)
+    const single = await spark.encodeTexture(image, options)
+    const atlas = device.createTexture({
+      size: [32, 32],
+      format: single.format,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+    })
+    const encode = extra => spark.encodeTexture(image, { ...options, ...extra })
+
+    await assert.rejects(encode({ outputOrigin: { x: 0, y: 0 } }), /requires an outputTexture/)
+    await assert.rejects(encode({ outputTexture: atlas, outputOrigin: { x: 16, y: 32 } }), /does not fit/)
+    await assert.rejects(encode({ outputTexture: atlas, outputOrigin: { x: 20, y: 0 } }), /does not fit/)
+    await assert.rejects(encode({ outputTexture: single, outputOrigin: { x: 4, y: 0 } }), /does not fit/)
+    await assert.rejects(encode({ outputTexture: atlas, outputOrigin: { x: 2, y: 0 } }), /multiple of the block size/)
+    await assert.rejects(encode({ outputTexture: atlas, outputOrigin: { x: 0, y: 6 } }), /multiple of the block size/)
+    await assert.rejects(encode({ outputTexture: atlas, outputOrigin: { x: -4, y: 0 } }), /non-negative integer/)
+    await assert.rejects(encode({ outputTexture: atlas, outputOrigin: { x: 1.5, y: 0 } }), /non-negative integer/)
+    await assert.rejects(encode({ outputTexture: atlas, outputOrigin: [16, 0] }), /must be an object/)
+    await assert.rejects(encode({ outputTexture: atlas, outputOrigin: 0 }), /must be an object/)
+    await assert.rejects(encode({ outputTexture: atlas, outputOrigin: { x: 0, y: 0 }, mips: true }), /cannot be combined with mipmap generation/)
+
+    // A missing coordinate is 0, and an exact fit works.
+    assert.equal(await encode({ outputTexture: atlas, outputOrigin: { x: 16 } }), atlas)
+    assert.equal(await encode({ outputTexture: atlas, outputOrigin: { y: 16 } }), atlas)
+    assert.equal(await encode({ outputTexture: single, outputOrigin: {} }), single)
+
+    for (const texture of [single, atlas]) texture.destroy()
     spark.dispose()
   })
   device.destroy()
