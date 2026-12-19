@@ -1168,6 +1168,7 @@ class Spark {
     // Another caveat is that initializing textures with BGRA8 pixel format is more efficient in Firefox
     // because it matches the internal format representation. This format does not support storage in WebGPU,
     // but it was used in the fragment shader code path, so in some cases it may be faster than the compute version.
+    const FIREFOX_MIN_STORAGE_VIEW_VERSION = 162
     const firefoxVersion = getFirefoxVersion()
     if ((firefoxVersion && firefoxVersion < FIREFOX_MIN_STORAGE_VIEW_VERSION) || this.#compatibilityMode) {
       // Compatibility mode disallows binding the same texture through views with
