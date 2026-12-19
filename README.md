@@ -73,7 +73,7 @@ npm run build
 npm run watch
 ```
 
-For the tests and other notes for contributors, see [DEVELOPMENT.md](DEVELOPMENT.md).
+For the tests and other notes for contributors, see [DEVELOPMENT.md](https://github.com/Ludicon/spark.js/blob/main/DEVELOPMENT.md).
 
 ## Examples
 
@@ -99,7 +99,7 @@ This will open `http://localhost:5174/examples/index.html` where you can browse 
 
 ## Documentation
 
-For full documentation, see the [API reference](API.md).
+For full documentation, see the [API reference](https://github.com/Ludicon/spark.js/blob/main/API.md). For release notes, see the [changelog](https://github.com/Ludicon/spark.js/blob/main/CHANGELOG.md).
 
 ### `encodeTexture(source, options)`
 
@@ -213,7 +213,7 @@ tiles.registerPlugin( new GLTFExtensionsPlugin( {
 
 *spark.js* is free for non-commercial use, or until your product reaches $100,000 in lifetime revenue.
 
-- The JavaScript code is released under the [MIT license](LICENSE).
+- The JavaScript code is released under the [MIT license](https://github.com/Ludicon/spark.js/blob/main/LICENSE).
 - Use of the *Spark* shaders is covered under the [*spark.js* EULA](https://ludicon.com/sparkjs/eula.html).
 
 See [ludicon.com/sparkjs#licensing](https://ludicon.com/sparkjs#Licensing) for the full licensing details.

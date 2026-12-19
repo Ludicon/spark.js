@@ -67,6 +67,7 @@ export default defineConfig({
         realtime: resolve(__dirname, "examples/realtime.html"),
         "realtime-gl": resolve(__dirname, "examples/realtime-gl.html"),
         unaligned: resolve(__dirname, "examples/unaligned.html"),
+        compat: resolve(__dirname, "examples/compat.html"),
         "three-basic": resolve(__dirname, "examples/three-basic.html"),
         "three-basic-gl": resolve(__dirname, "examples/three-basic-gl.html"),
         "three-gltf": resolve(__dirname, "examples/three-gltf.html"),
