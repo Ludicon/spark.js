@@ -19,7 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `SparkGL` now defaults to `wrap: "clamp"` for the texture that it creates, instead of `"repeat"`, so that the default matches the mipmap filter and `Spark`. Pass `wrap: "repeat"` to keep the old behavior.
 - The `"box"` mipmap filter is now a polyphase box filter that handles non multiple of two sizes correctly. The `"sharp"` filter assumes that each level is half the size of the previous one, so non power of two images use `"box"` instead. Both backends behave the same. (#59)
 - `SparkGL` generates mipmaps with its own shaders, ported from the WebGPU backend, instead of `gl.generateMipmap`. It now honors `mipmapFilter`, `mipsAlphaScale` and `normal`, and the default filter is `"sharp"`, as in `Spark`. (#58)
-- In compatibility mode and Firefox, `Spark` mipmaps now weight colors by alpha and apply `mipsAlphaScale`.
+- `Spark` uses the compute mipmap path on Firefox 162 and newer, so it gets the `"sharp"` filter there. Older versions still use the fragment shader path, because of [a Firefox bug](https://bugzilla.mozilla.org/show_bug.cgi?id=1977241) with sRGB storage views. (#1)
+- In compatibility mode and on Firefox before 162, `Spark` mipmaps now weight colors by alpha and apply `mipsAlphaScale`.
 
 ### Fixed
 

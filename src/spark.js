@@ -639,8 +639,9 @@ class Spark {
     // Firefox's WebGPU does not yet accept VideoFrame in copyExternalImageToTexture.
     // Convert to ImageBitmap and recurse so cleanup stays localized.
     if (getFirefoxVersion() && isVideoFrame) {
-      if (source.format == "BGRA" || source.format == "BGRX") {
+      if ((source.format == "BGRA" || source.format == "BGRX") && this.#useFragmentShader) {
         // Choose BGRA format to avoid pixel format conversion in copyExternalImageToTexture.
+        // The compute path needs a storage texture, and bgra8unorm is not storage bindable.
         options.input_bgra = true
       }
       const bitmap = await createImageBitmap(source)
@@ -1157,14 +1158,18 @@ class Spark {
       }
     }
 
-    // To work around bugs in Firefox that are not fixed as of r148, we have to generate mipmaps
-    // using fragment shaders and render passes. This is because Firefox does not correctly support
-    // textures with srgb and non-srgb view formats, which makes it impossible to use an srgb
-    // texture for storage. For more details see:
+    // Firefox version 148 did not correctly support textures with srgb and non-srgb view formats,
+    // which made it impossible to use an srgb texture for storage. To work around it, mipmaps were generated
+    // with fragment shaders and render passes. As of version 162 this appears to be fixed so we don't need
+    // to enable that workaround anymore. For more details see:
     // https://github.com/Ludicon/spark.js/issues/1
     // https://bugzilla.mozilla.org/show_bug.cgi?id=1977241
+    // The fragment shader code path is still useful when running in compatibilityMode, so it cannot be removed.
+    // Another caveat is that initializing textures with BGRA8 pixel format is more efficient in Firefox
+    // because it matches the internal format representation. This format does not support storage in WebGPU,
+    // but it was used in the fragment shader code path, so in some cases it may be faster than the compute version.
     const firefoxVersion = getFirefoxVersion()
-    if (firefoxVersion || this.#compatibilityMode) {
+    if ((firefoxVersion && firefoxVersion < FIREFOX_MIN_STORAGE_VIEW_VERSION) || this.#compatibilityMode) {
       // Compatibility mode disallows binding the same texture through views with
       // different formats (the rgba8unorm <-> rgba8unorm-srgb trick), so we have to
       // use the fragment-shader path that does not rely on storage textures.
