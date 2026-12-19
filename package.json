@@ -22,6 +22,7 @@
     "src/three-gltf.d.ts",
     "src/index.d.ts",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {

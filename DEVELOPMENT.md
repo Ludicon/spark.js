@@ -111,7 +111,7 @@ Versions are tagged `vX.Y.Z`. While the major version is 0, a release with break
    npm version patch   # or minor, or major
    ```
 
-4. **Check the contents of the package.** It should have `dist`, `src/three-gltf.js`, `src/three-gltf.d.ts`, `src/index.d.ts`, the README and the LICENSE:
+4. **Check the contents of the package.** It should have `dist`, `src/three-gltf.js`, `src/three-gltf.d.ts`, `src/index.d.ts`, the README, the CHANGELOG and the LICENSE:
 
    ```bash
    npm pack --dry-run
