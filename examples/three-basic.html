@@ -15,6 +15,7 @@
     <script type="module">
       import * as THREE from "three/webgpu"
       import { Spark } from "@ludicon/spark.js"
+      import { SparkExternalTexture } from "@ludicon/spark.js/three"
 
       const errorHTML = `
       <div style="padding: 2em; font-family: sans-serif; max-width: 600px; margin: 5em auto; text-align: center;">
@@ -63,8 +64,8 @@
       // Load and encode texture using spark:
       const gpuTexture = await spark.encodeTexture("./assets/kodim23.avif", { srgb: true, flipY: true })
 
-      // Wrap the GPUTexture for three.js
-      const externalTex = new THREE.ExternalTexture(gpuTexture)
+      // Wrap the GPUTexture for three.js. Disposing the texture destroys the GPUTexture.
+      const externalTex = new SparkExternalTexture(gpuTexture)
 
       // Basic unlit material using the external texture
       const material = new THREE.MeshBasicMaterial({ map: externalTex })
@@ -105,6 +106,15 @@
 
       window.addEventListener("resize", resize)
       resize()
+
+      // Releases everything. The capture script (see DEVELOPMENT.md) calls this to check that no textures are leaked.
+      window.sparkTeardown = () => {
+        externalTex.dispose()
+        material.dispose()
+        plane.dispose()
+        renderer.dispose()
+        spark.dispose()
+      }
     </script>
   </body>
 </html>

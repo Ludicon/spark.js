@@ -147,7 +147,9 @@
       const camLocal = new THREE.Vector3()
       const cartographic = {}
 
+      let running = true
       function animate() {
+        if (!running) return
         requestAnimationFrame(animate)
         controls.update()
 
@@ -172,6 +174,15 @@
           GeoUtils.toLatLonString(cartographic.lat, cartographic.lon) + `\nTexture VRAM: ${sceneMB} MB  |  Tile cache: ${cacheMB} MB\n` + attributions
       }
       animate()
+
+      // Releases everything. The capture script (see DEVELOPMENT.md) calls this to check that no textures are leaked.
+      window.sparkTeardown = async () => {
+        running = false
+        tiles.dispose()
+        controls.dispose()
+        renderer.dispose()
+        await spark.dispose()
+      }
     </script>
   </body>
 </html>

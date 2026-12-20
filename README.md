@@ -1,4 +1,4 @@
-# spark.js⚡️
+# *spark.js*⚡️
 
 [![npm version](https://img.shields.io/npm/v/@ludicon/spark.js.svg)](https://www.npmjs.com/package/@ludicon/spark.js) [![install size](https://badgen.net/packagephobia/install/@ludicon/spark.js)](https://packagephobia.com/result?p=@ludicon/spark.js) [![WebGPU](https://img.shields.io/badge/WebGPU-supported-green.svg)](https://developer.mozilla.org/en-US/docs/Web/API/WebGPU_API) [![WebGL2](https://img.shields.io/badge/WebGL2-supported-blue.svg)](https://developer.mozilla.org/en-US/docs/Web/API/WebGL_API)
 
@@ -168,18 +168,18 @@ Load an image and encode it to a compressed GPU texture.
 
 ## Integration with three.js
 
-Using spark.js with [three.js](https://threejs.org/) is straightforward. You can encode textures with Spark and expose them to three.js as external textures:
+Using *spark.js* with [three.js](https://threejs.org/) is straightforward. You can encode textures with Spark and expose them to three.js as external textures:
 
 ```js
 // Load and encode texture using spark:
 const gpuTexture = await spark.encodeTexture(textureUrl, { srgb: true, flipY: true });
 
 // Wrap the GPUTexture for three.js
-const externalTex = new THREE.ExternalTexture(gpuTexture);
+import { SparkExternalTexture } from "@ludicon/spark.js/three";
+const externalTex = new SparkExternalTexture(gpuTexture);
 
 // Then use as any other texture:
 const material = new THREE.MeshBasicMaterial({ map: externalTex });
-
 ```
 
 To facilitate the use of Spark when loading GLTF assets, import the provided helper:

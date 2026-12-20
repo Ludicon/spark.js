@@ -121,12 +121,36 @@
       resize()
 
       // Animation loop
+      let running = true
       function animate() {
+        if (!running) return
         requestAnimationFrame(animate)
         controls.update()
         renderer.render(scene, camera)
       }
       animate()
+
+      // Releases everything. The capture script (see DEVELOPMENT.md) calls this to check that no textures are leaked.
+      function disposeScene(root) {
+        root.traverse(object => {
+          object.geometry?.dispose()
+          for (const material of [object.material].flat()) {
+            if (!material) continue
+            for (const value of Object.values(material)) if (value?.isTexture) value.dispose()
+            material.dispose()
+          }
+        })
+      }
+
+      window.sparkTeardown = () => {
+        running = false
+        disposeScene(gltf.scene)
+        neutralEnvironment.dispose()
+        pmremGenerator.dispose()
+        controls.dispose()
+        renderer.dispose()
+        spark.dispose()
+      }
     </script>
   </body>
 </html>

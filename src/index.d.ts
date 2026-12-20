@@ -390,6 +390,12 @@ export interface SparkGLTextureResult extends SparkGLOutputTexture {
    * Number of bytes written by this call
    */
   byteLength: number
+
+  /**
+   * Deletes the WebGL texture, like `GPUTexture.destroy()` does for Spark. The texture cannot
+   * be used afterwards. This is the only way to free the texture before it is garbage collected.
+   */
+  destroy(): void
 }
 
 /**

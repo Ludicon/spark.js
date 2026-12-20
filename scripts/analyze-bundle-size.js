@@ -75,6 +75,7 @@ async function analyzeBundle(testCase, index) {
       root: entryDir,
       resolve: {
         alias: {
+          "@ludicon/spark.js/three": resolve(rootDir, "src/three.js"),
           "@ludicon/spark.js/three-gltf": resolve(rootDir, "src/three-gltf.js"),
           "@ludicon/spark.js": resolve(rootDir, "src/index.js")
         }

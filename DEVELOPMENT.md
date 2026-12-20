@@ -55,7 +55,7 @@ WebGPU and WebGL variants of an example share a card, and the name of the WebGL 
 
 ## Example thumbnails
 
-The thumbnails of the example index (`examples/thumbnails/*.webp`) are generated with a script, and are committed to the repository: the deploy does not generate them, since it has no GPU. Run it after adding an example or changing how one looks:
+The thumbnails of the example index (`examples/thumbnails/*.webp`) are generated with a script, and are committed to the repository. The deploy workflow does not generate them because it runs in the cloud where GPU is not available. Run it after adding an example or changing how one looks:
 
 ```bash
 npm run thumbnails
@@ -71,6 +71,13 @@ Attributes on the links of `examples/index.html` control the capture:
 - `data-capture="skip"` skips the example.
 - `data-capture-animated` excludes the example from the comparison of its variants.
 - `data-capture-requires="VITE_X"` skips the example, with a warning, unless that variable is set.
+- `data-capture-interact="ms"` orbits and zooms the camera with the mouse for that long, after the screenshot, for examples that stream resources.
+
+### Leaked textures
+
+The script also checks that the examples do not leak textures. It tracks the WebGL and WebGPU textures that *Spark* creates by injecting `scripts/texture-tracker.js` into every page and calling `window.sparkTeardown` after the capture. That function has to release everything that the example created: dispose the three.js textures, materials and renderer, and dispose the *Spark* instance. The script reports any texture that has not been destroyed and the place where it was created.
+
+Textures that three.js creates for itself, like the default textures of its WebGL renderer, are not counted. When you add an example that creates textures, define `window.sparkTeardown` in it, like the three.js examples do.
 
 ### The 3D tiles example
 
@@ -111,7 +118,7 @@ Versions are tagged `vX.Y.Z`. While the major version is 0, a release with break
    npm version patch   # or minor, or major
    ```
 
-4. **Check the contents of the package.** It should have `dist`, `src/three-gltf.js`, `src/three-gltf.d.ts`, `src/index.d.ts`, the README, the CHANGELOG and the LICENSE:
+4. **Check the contents of the package.** It should have `dist`, `src/three.js`, `src/three.d.ts`, `src/three-gltf.js`, `src/three-gltf.d.ts`, `src/index.d.ts`, the README, the CHANGELOG and the LICENSE:
 
    ```bash
    npm pack --dry-run

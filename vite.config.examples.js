@@ -39,6 +39,7 @@ export default defineConfig({
   publicDir: resolve(__dirname, "examples/libs"),
   resolve: {
     alias: {
+      "@ludicon/spark.js/three": resolve(__dirname, "src/three.js"),
       "@ludicon/spark.js/three-gltf": resolve(__dirname, "src/three-gltf.js"),
       "@ludicon/spark.js": resolve(__dirname, "src/index.js")
     }

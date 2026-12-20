@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `SparkExternalTexture`, in `@ludicon/spark.js/three`, wraps the result of `encodeTexture` for three.js and destroys the GPU texture when it is disposed. Clones share the GPU texture, which is destroyed with the last one. three.js does not manage the resources behind a `THREE.ExternalTexture`.
+- The result of `SparkGL.encodeTexture` has a `destroy()` method that deletes the WebGL texture.
 - `outputLayer` option to encode into a layer of a texture array or a face of a cube map, in both `Spark` and `SparkGL`. (#57)
 - `wrap` option (`"clamp"`, `"repeat"` or `"mirror"`) to control how the `"sharp"` mipmap filter treats the edges of the image, so that tiling textures get seamless mips. It works in both `Spark` and `SparkGL`.
 - `resolveFormat(options)` returns the format that `encodeTexture` would produce for the given options (`format`, `sparkFormat`, `srgb`, `blockSize`), so the output texture can be created ahead of the first encode.
@@ -24,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The textures that the three.js glTF plugin (`registerSparkLoader`, `createSparkPlugins`) creates are released when they are disposed, instead of leaking in `SparkGL` and being destroyed under their clones in `Spark`.
 - `SparkGL` averaged sRGB mipmaps in gamma space, which made them too dark. They are now filtered in linear space, like in `Spark`. (#58)
 - `SparkGL` no longer stalls the GPU while saving the GL state: it uses `gl.isEnabled` instead of `gl.getParameter`.
 

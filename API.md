@@ -199,6 +199,7 @@ Loads an image and encodes it to a compressed GPU texture.
   - `height` (`number`) - Texture height
   - `mipmapCount` (`number`) - Number of mipmap levels
   - `byteLength` (`number`) - Number of bytes written by this call
+  - `destroy()` - Deletes the WebGL texture. WebGL textures are not freed until they are garbage collected, so call it when you are done with the texture. It is the equivalent of `GPUTexture.destroy()`.
 
   The result always describes the whole texture. When writing into a caller-supplied `outputTexture`, `texture`, `width`, `height` and `mipmapCount` are those of the supplied texture, and the result can be passed back as `outputTexture` to a later call.
 

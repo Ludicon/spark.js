@@ -193,6 +193,8 @@
         const envMap = new THREE.CubeTexture()
         envMap.isExternalTexture = true
         envMap.sourceTexture = cube.texture
+        // The cube map is not managed by three.js, destroy it when the texture is disposed.
+        envMap.addEventListener("dispose", () => cube.texture.destroy())
         envMap.colorSpace = THREE.SRGBColorSpace
 
         const scene = new THREE.Scene()
@@ -231,6 +233,16 @@
           controls.update()
           renderer.render(scene, camera)
         })
+
+      // Releases everything. The capture script (see DEVELOPMENT.md) calls this to check that no textures are leaked.
+        window.sparkTeardown = () => {
+          renderer.setAnimationLoop(null)
+          envMap.dispose()
+          sphere.geometry.dispose()
+          sphere.material.dispose()
+          controls.dispose()
+          renderer.dispose()
+        }
       }
 
       init().catch(error => {

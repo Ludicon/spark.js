@@ -12,13 +12,18 @@
 // The thumbnails are committed so that the deployed examples do not depend on a GPU being available in CI.
 //
 // An example is reported as broken, and the script exits with an error, when it logs an error, throws, fails to
-// load a resource or renders a blank image. Examples that are in the folder but not listed in the index, or
+// load a resource, renders a blank image or leaks textures. Leaks are found by tracking the WebGL and WebGPU
+// textures that Spark creates (see texture-tracker.js). Examples that define window.sparkTeardown, a function that
+// releases everything that the example created, get it called after the capture, and no texture that Spark created
+// can be left alive. Examples that are in the folder but not listed in the index, or
 // listed in the index but without a page, are reported too.
 //
 // The links of examples/index.html can have attributes that control the capture:
 //   data-capture-delay="ms"  How long to wait after the page loads. Default: 2000.
 //   data-capture="skip"      Do not capture the example.
 //   data-capture-animated    The image depends on the time, so do not expect the variants to look the same.
+//   data-capture-interact="ms"  Orbit and zoom the camera with the mouse for this long, after the screenshot. Examples
+//                            that stream resources, like the 3D tiles one, create and release textures meanwhile.
 //   data-capture-requires="VITE_X"  Skip the example, with a warning, unless the environment variable is set,
 //                            either in the environment or in the .env file at the root of the repository.
 
@@ -53,11 +58,12 @@ function readIndex() {
   for (const match of html.matchAll(/<a\s+([^>]*href="([\w-]+)\.html"[^>]*)>/g)) {
     const [, attributes, name] = match
     const attribute = key => attributes.match(new RegExp(`${key}="([^"]*)"`))?.[1]
-    const example = examples.get(name) ?? { name, skip: false, animated: false, requires: undefined, delay: DEFAULT_DELAY }
+    const example = examples.get(name) ?? { name, skip: false, animated: false, requires: undefined, delay: DEFAULT_DELAY, interact: 0 }
     example.animated ||= /\bdata-capture-animated\b/.test(attributes)
     example.skip ||= attribute("data-capture") === "skip"
     example.requires ??= attribute("data-capture-requires")
     if (attribute("data-capture-delay")) example.delay = Number(attribute("data-capture-delay"))
+    if (attribute("data-capture-interact")) example.interact = Number(attribute("data-capture-interact"))
     examples.set(name, example)
   }
   return [...examples.values()]
@@ -131,10 +137,29 @@ async function compareThumbnails(helper, a, b) {
   )
 }
 
+// Drags and zooms with the mouse, to move the camera of examples that have orbit controls.
+async function interact(page, duration) {
+  const { width, height } = VIEWPORT
+  const end = Date.now() + duration
+  for (let i = 0; Date.now() < end; i++) {
+    await page.mouse.move(width / 2, height / 2)
+    await page.mouse.down()
+    for (let step = 1; step <= 20; step++) {
+      const angle = (i * 20 + step) * 0.15
+      await page.mouse.move(width / 2 + 200 * Math.cos(angle), height / 2 + 100 * Math.sin(angle))
+      await page.waitForTimeout(30)
+    }
+    await page.mouse.up()
+    await page.mouse.wheel(0, i % 2 ? 400 : -400)
+    await page.waitForTimeout(200)
+  }
+}
+
 async function capture(browser, helper, baseUrl, example) {
   const problems = []
   const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1, ignoreHTTPSErrors: true })
   const page = await context.newPage()
+  await page.addInitScript({ path: resolve(root, "scripts/texture-tracker.js") })
 
   const isFavicon = url => url.endsWith("/favicon.ico")
   // The query of a URL can have access tokens, and they should not end up in logs.
@@ -161,6 +186,23 @@ async function capture(browser, helper, baseUrl, example) {
     const { webp, deviation } = await makeThumbnail(helper, png)
     thumbnail = webp
     if (deviation < 2) problems.push("the page is blank")
+
+    // The camera moves after the screenshot, so that the thumbnail shows the initial view.
+    if (example.interact) await interact(page, example.interact)
+
+    // Examples that create GPU resources release them in window.sparkTeardown. Nothing should be left after that.
+    if (await page.evaluate(() => typeof window.sparkTeardown === "function")) {
+      await page.evaluate(() => window.sparkTeardown())
+      await page.waitForTimeout(500)
+      const { live, sites } = await page.evaluate(() => window.__textures.report())
+      for (const api of ["webgl", "webgpu"]) {
+        if (live[api] === 0) continue
+        problems.push(`${live[api]} ${api} texture${live[api] == 1 ? " is" : "s are"} not released by sparkTeardown`)
+        for (const site of sites.filter(s => s.api === api).slice(0, 3)) {
+          problems.push(`  ${site.n} created at:\n${site.stack.map(line => `      ${line}`).join("\n")}`)
+        }
+      }
+    }
   } catch (err) {
     problems.push(`capture failed: ${err.message}`)
   } finally {

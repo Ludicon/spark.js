@@ -1152,7 +1152,9 @@ export class SparkGL {
       sparkFormat: SparkFormatName[format],
       srgb,
       mipmapCount: reuseOutput ? outputDesc.mipmapCount : mipmapCount,
-      byteLength
+      byteLength,
+      // WebGL textures are not freed until they are garbage collected, so this deletes it right away.
+      destroy: () => gl.deleteTexture(compressedTexture)
     }
     if (reuseOutput && outputIsLayered) {
       textureObject.target = outputTarget

@@ -15,6 +15,7 @@
     <script type="module">
       import * as THREE from "three"
       import { SparkGL } from "../src/spark-gl.js"
+      import { SparkExternalTexture } from "@ludicon/spark.js/three"
 
       const errorHTML = `
       <div style="padding: 2em; font-family: sans-serif; max-width: 600px; margin: 5em auto; text-align: center;">
@@ -47,9 +48,8 @@
         generateMipmaps: true
       })
 
-      // Wrap the WebGL texture for three.js using ExternalTexture
-      const externalTex = new THREE.ExternalTexture(textureObject.texture)
-      //externalTex.image = { width: textureObject.width, height: textureObject.height }
+      // Wrap the WebGL texture for three.js. Disposing the texture deletes the WebGL texture.
+      const externalTex = new SparkExternalTexture(textureObject)
 
       // Basic unlit material using the external texture
       const material = new THREE.MeshBasicMaterial({ map: externalTex })
@@ -97,6 +97,15 @@
 
       window.addEventListener("resize", resize)
       resize()
+
+      // Releases everything. The capture script (see DEVELOPMENT.md) calls this to check that no textures are leaked.
+      window.sparkTeardown = async () => {
+        externalTex.dispose()
+        material.dispose()
+        plane.dispose()
+        renderer.dispose()
+        await sparkGL.dispose()
+      }
     </script>
   </body>
 </html>
