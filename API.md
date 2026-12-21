@@ -9,12 +9,13 @@ This document describes the API for both `Spark` (WebGPU) and `SparkGL` (WebGL2)
 - [Core Methods](#core-methods)
 - [Format Selection](#format-selection)
 - [Advanced Usage](#advanced-usage)
+- [three.js Integration](#threejs-integration)
 
 ---
 
 ## Overview
 
-`spark.js` provides two main classes:
+*spark.js* provides two main classes:
 
 - **`Spark`** - WebGPU-based encoder
 - **`SparkGL`** - WebGL2-based encoder
@@ -516,3 +517,138 @@ for (let level = 0; level < 6; level++) {
 ```
 
 Filtering the lower levels of an atlas blends neighboring pages, so pages usually need a border, or only the level that matches the page should be sampled.
+
+---
+
+## three.js Integration
+
+spark.js works with [three.js](https://threejs.org/) in two ways: `SparkExternalTexture` (`@ludicon/spark.js/three`) wraps textures encoded by *Spark* so that three.js can render them, and the glTF helpers (`@ludicon/spark.js/three-gltf`) compress the textures of glTF models as they load. `three` is an optional peer dependency (`>=0.182.0`), only needed for these modules.
+
+Both backends are supported: `WebGPURenderer` with `Spark`, and `WebGLRenderer` with `SparkGL`. The encoder has to use the same device or context as the renderer, since the textures it produces are used directly by the renderer.
+
+### Sharing the device or context
+
+With WebGPU, create the device yourself with the features *Spark* needs, and hand it to the renderer:
+
+```js
+import * as THREE from "three/webgpu"
+import { Spark } from "@ludicon/spark.js"
+
+const adapter = await navigator.gpu.requestAdapter()
+const device = await adapter.requestDevice({ requiredFeatures: Spark.getRequiredFeatures(adapter) })
+
+const canvas = document.createElement("canvas")
+const context = canvas.getContext("webgpu")
+const renderer = new THREE.WebGPURenderer({ canvas, device, context })
+await renderer.init()
+
+const spark = await Spark.create(device)
+```
+
+With WebGL, `SparkGL` takes the renderer's context:
+
+```js
+import * as THREE from "three"
+import { SparkGL } from "@ludicon/spark.js"
+
+const renderer = new THREE.WebGLRenderer({ canvas })
+const spark = SparkGL.create(renderer.getContext(), { cacheTempResources: true })
+```
+
+`SparkGL` restores the GL state it changes, so it can share the renderer's context.
+
+### `SparkExternalTexture`
+
+```js
+import { SparkExternalTexture } from "@ludicon/spark.js/three"
+
+const result = await spark.encodeTexture(url, { srgb: true, flipY: true, mips: true })
+const map = new SparkExternalTexture(result)
+
+const material = new THREE.MeshBasicMaterial({ map })
+```
+
+#### `new SparkExternalTexture(result)`
+
+A subclass of `THREE.ExternalTexture`. Pass it the value returned by `encodeTexture` as is: a `GPUTexture` for `Spark`, or the result object for `SparkGL`. The constructor takes the GPU texture out of the result, so the code is the same for both backends. `result` can be omitted (or `null`) to create an empty texture.
+
+- **`result`**
+  The encode result that the texture holds a reference to. It is `null` after the texture is disposed.
+- **`dispose()`**
+  Releases the reference. The GPU texture is destroyed when the last texture that references it is disposed.
+- **`copy(source)`** / **`clone()`**
+  The copy shares the GPU texture of the source and holds its own reference.
+
+#### Lifetime
+
+three.js does not manage the GPU resources behind an `ExternalTexture`. `SparkExternalTexture` takes care of all that. It counts the references to each encode result, and destroys the texture (`GPUTexture.destroy()`, or `deleteTexture` for `SparkGL`) when the last texture that holds it is disposed. Disposing the same texture twice is harmless, and releases a single reference.
+
+The `dispose` event that three.js listens to is dispatched only by the texture that releases the last reference. Until then the renderer keeps its own resources for the texture (the sampler, for instance), and the shared GPU texture remains valid for the textures that are still in use. As a consequence, `renderer.info.memory.textures` does not decrease when one of several clones is disposed.
+
+So, to release a texture, dispose it, the same as any other three.js texture:
+
+```js
+map.dispose()
+```
+
+Textures that you encode and don't wrap, such as the cube map or array described below, are yours to release.
+
+#### Textures that Spark does not allocate
+
+A texture array or cube map is allocated by the caller and filled with `outputTexture` and `outputLayer` (see [Texture Arrays and Cube Maps](#texture-arrays-and-cube-maps)). There is no encode result to wrap, since the texture is not the result of a single `encodeTexture` call. Release it with a `dispose` listener on the three.js texture that uses it:
+
+```js
+// WebGPU: a CubeTexture marked as external, that points to the GPUTexture.
+const envMap = new THREE.CubeTexture()
+envMap.isExternalTexture = true
+envMap.sourceTexture = cubeTexture
+envMap.addEventListener("dispose", () => cubeTexture.destroy())
+
+// WebGL: a CubeTexture whose WebGL texture is assigned to the renderer's properties.
+const envMap = new THREE.CubeTexture()
+renderer.properties.get(envMap).__webglTexture = cube.texture
+envMap.addEventListener("dispose", () => gl.deleteTexture(cube.texture))
+```
+
+See the [env map examples](https://github.com/Ludicon/spark.js/blob/main/examples/three-envmap.html) for complete code.
+
+#### Things to keep in mind
+
+- **Orientation.** The examples pass `flipY: true` so the image appears upright on a quad with three.js UVs. The glTF helpers don't flip, since glTF uses its own UV convention.
+- **Color space.** Choose it when you encode: `srgb: true` for color data, the default for data textures.
+- **Mipmaps.** Generate them at encode time with `mips: true`, as the encoded texture is used as is.
+- **Memory accounting.** `SparkGL` reports the encoded size as `result.byteLength`. The glTF helpers keep it in `texture.userData.byteLength`, which is useful if you track GPU memory.
+- **Reusing textures.** Each encode creates a new GPU texture. If the same image is used by several materials, wrap the result once and share the `SparkExternalTexture` (or clone it) instead of encoding it again.
+
+### Loading glTF models
+
+`registerSparkLoader` makes a `GLTFLoader` encode its textures with Spark in place of the stock image path:
+
+```js
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js"
+import { registerSparkLoader } from "@ludicon/spark.js/three-gltf"
+
+const loader = new GLTFLoader()
+registerSparkLoader(loader, spark, { mips: true })
+
+const gltf = await loader.loadAsync("model.glb")
+scene.add(gltf.scene)
+```
+
+The textures it creates are `SparkExternalTexture` objects, so the GPU memory is released when the textures are disposed. three.js does not dispose the textures of a model for you, so traverse the scene when you are done with it:
+
+```js
+function disposeScene(root) {
+  root.traverse(object => {
+    if (!object.isMesh) return
+    object.geometry.dispose()
+    const materials = Array.isArray(object.material) ? object.material : [object.material]
+    for (const material of materials) {
+      for (const value of Object.values(material)) {
+        if (value?.isTexture) value.dispose()
+      }
+      material.dispose()
+    }
+  })
+}
+```
