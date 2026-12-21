@@ -599,16 +599,20 @@ class Spark {
    *        Whether to vertically flip the image before encoding.
    *
    * @param {GPUTexture} [options.outputTexture]
-   *        An existing texture to write the result into instead of allocating a new one.
+   *        An existing texture to write the encoded data into, instead of allocating a new one.
+   *        It must be created with the compressed format that the options select. Call
+   *        resolveFormat with the same options to find out which format that is.
    *
    * @param {number} [options.outputMipLevel]
-   *        Mip level of outputTexture that receives level 0 of the encode.
+   *        Mip level of outputTexture to write into. Requires outputTexture.
    *
    * @param {number} [options.outputLayer]
+   *        Array layer of outputTexture to write into, for texture arrays and cube maps (faces
+   *        in the order +X, -X, +Y, -Y, +Z, -Z). Requires outputTexture.
+   *
    * @param {{x?: number, y?: number}} [options.outputOrigin]
-   *        Array layer of outputTexture that receives the encode, for texture arrays and cube
-   *        maps (faces in the order +X, -X, +Y, -Y, +Z, -Z). When specified, outputTexture is
-   *        required and must be a 2D texture with that layer.
+   *        Position in texels, in the selected level, of the region of outputTexture to write
+   *        into. Multiple of 4. Requires outputTexture.
    *
    * @returns {Promise<GPUTexture>} A promise resolving to the encoded GPU texture.
    */

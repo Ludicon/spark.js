@@ -151,66 +151,66 @@ export interface SparkEncodeOptions {
   flipY?: boolean
 
   /**
-   * An existing texture to write the result into instead of allocating a new one.
+   * An existing texture to write the encoded data into, instead of allocating a new one.
    *
-   * - For Spark: a `GPUTexture` (it must have `COPY_DST` usage).
-   * - For SparkGL: a previous `encodeTexture()` result, or any object describing the
+   * - For `Spark`: a `GPUTexture` (it must have `COPY_DST` usage).
+   * - For `SparkGL`: a previous `encodeTexture()` result, or any object describing the
    *   texture (see `SparkGLOutputTexture`).
    *
-   * Without `outputMipLevel` the texture is a hint: it is reused only when its width, height,
-   * mipmap count and format match the encode exactly (for example when re-encoding video
-   * frames), otherwise a fresh texture is allocated and returned. With `outputMipLevel` it is
-   * a requirement, see below.
+   * The texture must be created with the compressed format that the options select. Call
+   * `resolveFormat` with the same options to find out which format that is.
+   *
+   * On its own, the texture is a hint: it is reused only when its width, height, mipmap count
+   * and format match exactly (for example when re-encoding video frames), otherwise a new
+   * texture is allocated and returned.
+   *
+   * To update only part of the texture, use `outputMipLevel`, `outputLayer` and `outputOrigin`.
+   * When any of them is specified (even as 0), `outputTexture` is required and always used:
+   * `encodeTexture` throws if the selected region does not fit, if there is no room for all the
+   * encoded mip levels, or if the format does not match.
    */
   outputTexture?: GPUTexture | SparkGLOutputTexture
 
   /**
-   * Mip level of `outputTexture` that receives level 0 of the encode; the generated mipmaps
-   * follow at the next levels. Use it to fill one mip chain in several passes, for example a
-   * small preview into the lower levels first and the full-resolution image into level 0
-   * later, or one caller-provided mipmap per call. Levels outside the encode are left untouched.
+   * Mip level of `outputTexture` to write into. The first level of the encoded texture goes
+   * here, generated mipmaps follow at the next levels, and other levels are left untouched.
+   * Use it to fill a mip chain in several passes, for example a small preview first and the
+   * full-resolution image later, or one caller-provided mipmap per call.
    *
-   * When specified (even as 0), `outputTexture` is required and validated: its level
-   * `outputMipLevel` must have the size of the encode, it must have room for all the encoded
-   * levels, and its format must match. A mismatch throws.
+   * Requires `outputTexture`.
    *
-   * @default undefined (level 0, with `outputTexture` treated as a hint)
+   * @default undefined (level 0)
    */
   outputMipLevel?: number
 
   /**
-   * Array layer of `outputTexture` that receives the encode. Use it to update one element of a
-   * texture array, or one face of a cube map. Cube map faces are layers 0 to 5 in the order
-   * +X, -X, +Y, -Y, +Z, -Z.
+   * Array layer of `outputTexture` to write into: an element of a texture array, or a face of
+   * a cube map (layers 0 to 5, in the order +X, -X, +Y, -Y, +Z, -Z).
    *
-   * - For Spark: `outputTexture` is a 2D `GPUTexture` with `depthOrArrayLayers` layers (a cube
-   *   map is a 2D texture with 6 layers).
-   * - For SparkGL: `outputTexture` describes a `"2d-array"` or `"cube"` texture, see
+   * - For `Spark`: `outputTexture` is a 2D `GPUTexture` with several layers (a cube map has 6).
+   * - For `SparkGL`: `outputTexture` describes a `"2d-array"` or `"cube"` texture, see
    *   `SparkGLOutputTexture`.
    *
-   * It can be combined with `outputMipLevel`. When specified (even as 0), `outputTexture` is
-   * required and validated: it must contain the layer and fit the encode, otherwise `encodeTexture`
-   * throws. Without it, a texture with more than one layer is never reused.
+   * Requires `outputTexture`. Without `outputLayer`, a texture with more than one layer is
+   * never used.
    *
-   * @default undefined (layer 0, with `outputTexture` treated as a hint)
+   * @default undefined (layer 0)
    */
   outputLayer?: number
 
   /**
-   * Position, in texels, of the top left corner of the rectangle of `outputTexture` that receives
-   * the encode. Use it to fill a texture atlas, for example the pages of a virtual texture,
-   * with several encodes. The rest of the texture is left untouched. `x` and `y` default to 0.
+   * Position, in texels, of the top left corner of the region of `outputTexture` to write into.
+   * Use it to fill a texture atlas, for example the pages of a virtual texture.
    *
-   * The origin is in texels of the level selected by `outputMipLevel` (level 0 by default) of the
-   * layer selected by `outputLayer`. Both coordinates have to be multiples of the block size (4),
-   * and the rectangle, which has the size of the encode, has to fit inside that level. Mipmaps
-   * cannot be generated into a rectangle (`mips` throws): to fill the levels of an atlas, encode
-   * each tile once per level, with `outputMipLevel` and the origin of the tile in that level.
+   * `x` and `y` default to 0. They are relative to the level and layer selected by
+   * `outputMipLevel` and `outputLayer`, and they have to be multiples of the block size (4).
+   * The encoded texture has to fit inside the level. Mipmaps cannot be generated into a region
+   * (`mips` throws): to give an atlas mip levels, encode each tile once per level, with
+   * `outputMipLevel` and the origin of the tile in that level.
    *
-   * When specified, `outputTexture` is required and validated: it can be larger than the encode,
-   * but its format has to match, otherwise `encodeTexture` throws.
+   * Requires `outputTexture`.
    *
-   * @default undefined (the encode fills the whole level, with `outputTexture` treated as a hint)
+   * @default undefined (the whole level)
    */
   outputOrigin?: { x?: number; y?: number }
 }
@@ -391,7 +391,7 @@ export interface SparkGLOutputTexture {
 
 /**
  * Result object returned by SparkGL.encodeTexture(). It always describes the whole texture,
- * which may be larger than the encode when writing into a caller-supplied `outputTexture`.
+ * which may be larger than the encoded texture when writing into a caller-supplied `outputTexture`.
  */
 export interface SparkGLTextureResult extends SparkGLOutputTexture {
   /**
