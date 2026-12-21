@@ -61,6 +61,8 @@ export default defineConfig({
         "canvas-gl": resolve(__dirname, "examples/canvas-gl.html"),
         video: resolve(__dirname, "examples/video.html"),
         thumbnails: resolve(__dirname, "examples/thumbnails.html"),
+        "virtual-texture": resolve(__dirname, "examples/virtual-texture.html"),
+        "virtual-texture-gl": resolve(__dirname, "examples/virtual-texture-gl.html"),
         "video-gl": resolve(__dirname, "examples/video-gl.html"),
         "thumbnails-gl": resolve(__dirname, "examples/thumbnails-gl.html"),
         "three-envmap-gl": resolve(__dirname, "examples/three-envmap-gl.html"),
