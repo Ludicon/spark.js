@@ -10,24 +10,51 @@
       canvas { display: block; }
       #info { position: fixed; top: 12px; left: 12px; padding: 8px 12px; color: #eee; background: rgba(0, 0, 0, 0.6);
               border-radius: 4px; font-size: 13px; line-height: 1.5; white-space: pre-line; }
+      #controls { position: fixed; bottom: 12px; left: 12px; padding: 8px 12px; color: #eee; background: rgba(0, 0, 0, 0.6);
+                  border-radius: 4px; font-size: 13px; line-height: 2; }
+      #controls label { display: inline-block; min-width: 100px; }
+      #controls input[type=range] { width: 160px; vertical-align: middle; }
+      #controls .value { display: inline-block; min-width: 70px; text-align: right; font-variant-numeric: tabular-nums; }
     </style>
   </head>
 
   <body>
     <div id="info">Loading...</div>
+    <div id="controls" hidden>
+      <div><label for="toneMapping">Tone mapping</label>
+        <select id="toneMapping">
+          <option value="none">None</option>
+          <option value="linear">Linear</option>
+          <option value="reinhard">Reinhard</option>
+          <option value="cineon">Cineon</option>
+          <option value="aces">ACES Filmic</option>
+          <option value="agx">AgX</option>
+          <option value="neutral">Neutral</option>
+        </select></div>
+      <div><label for="autoExposure">Auto exposure</label><input id="autoExposure" type="checkbox" checked /></div>
+      <div><label for="ev" id="evLabel">Exposure bias</label><input id="ev" type="range" min="-4" max="4" step="0.1" value="0" />
+        <span class="value" id="evValue">0.0 EV</span></div>
+      <div><label>Exposure</label><span id="exposureValue"></span></div>
+    </div>
     <script type="module">
       // Bakes a lat-long environment map into a compressed cube map: each face is rendered
       // with a shader into a 2D texture, which is then encoded into its face of the cube
       // using the outputLayer option.
       //
+      // The environment map is HDR and is compressed to BC6H or ASTC HDR. Browsers only decode
+      // tonemapped HDR formats, so it is stored as an Ultra HDR JPEG (an SDR image plus a gain map)
+      // that three.js decodes to half floats.
+      //
       // Environment map: "Venice Sunset" by Greg Zaal, from https://polyhaven.com (CC0).
+      // Converted with libultrahdr: ultrahdr_app -m 0 -p venice_sunset.raw -a 4 -t 0 -C 0 -c 0 -w 4096 -h 2048
       import * as THREE from "three/webgpu"
       import { OrbitControls } from "three/addons/controls/OrbitControls.js"
+      import { UltraHDRLoader } from "three/addons/loaders/UltraHDRLoader.js"
       import { Spark } from "@ludicon/spark.js"
 
-      const ENVMAP = "./assets/venice_sunset.avif"
+      const ENVMAP = "./assets/venice_sunset.jpg"
       const FACE_SIZE = 1024
-      const ENCODE_OPTIONS = { format: "rgb", srgb: true }
+      const ENCODE_OPTIONS = { format: "hdr" }
 
       const info = document.getElementById("info")
 
@@ -67,25 +94,28 @@
         }
       `
 
-      // No color space conversions: the sRGB values are copied as they are.
+      // Uploads the half float RGBA data decoded by three.js to an rgba16float texture.
       async function loadTexture(device, url) {
-        const response = await fetch(url)
-        if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`)
-        const image = await createImageBitmap(await response.blob(), { colorSpaceConversion: "none" })
+        const { image } = await new UltraHDRLoader().loadAsync(url)
         const texture = device.createTexture({
           size: [image.width, image.height],
-          format: "rgba8unorm",
-          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT
+          format: "rgba16float",
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
         })
-        device.queue.copyExternalImageToTexture({ source: image }, { texture }, [image.width, image.height])
-        image.close()
+        device.queue.writeTexture({ texture }, image.data, { bytesPerRow: image.width * 8 }, [image.width, image.height])
         return texture
       }
 
       // Returns the compressed cube map as a GPUTexture.
       async function bakeCubeMap(device, spark, latLong) {
         // Allocate the cube map in the format the encoder will select.
-        const { format, sparkFormat, blockSize } = spark.resolveFormat(ENCODE_OPTIONS)
+        let resolved
+        try {
+          resolved = spark.resolveFormat(ENCODE_OPTIONS)
+        } catch (error) {
+          throw new Error("This device has no compressed HDR texture format (requires BC6H or ASTC HDR).", { cause: error })
+        }
+        const { format, sparkFormat, blockSize } = resolved
         const mipmapCount = Math.log2(FACE_SIZE) - 1 // Down to 4x4.
 
         const texture = device.createTexture({
@@ -99,7 +129,7 @@
         // A single uncompressed 2D render target is reused for all the faces.
         const target = device.createTexture({
           size: [FACE_SIZE, FACE_SIZE],
-          format: "rgba8unorm",
+          format: "rgba16float",
           usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC
         })
 
@@ -154,7 +184,7 @@
         for (let level = 0; level < mipmapCount; level++) {
           const size = FACE_SIZE >> level
           compressedBytes += 6 * (size / 4) * (size / 4) * blockSize
-          uncompressedBytes += 6 * size * size * 4
+          uncompressedBytes += 6 * size * size * 8
         }
 
         return { texture, sparkFormat, compressedBytes, uncompressedBytes }
@@ -170,10 +200,15 @@
         }
         const device = await adapter.requestDevice({ requiredFeatures: Spark.getRequiredFeatures(adapter) })
 
-        const renderer = new THREE.WebGPURenderer({ device, antialias: true })
+        // With ?hdr the canvas is rgba16float with extended tone mapping, so values above 1 are shown brighter than
+        // the SDR white on HDR displays. three.js can only choose this when the renderer is created.
+        const hdrOutput = new URLSearchParams(location.search).has("hdr")
+        const renderer = new THREE.WebGPURenderer({ device, antialias: true, ...(hdrOutput ? { outputType: THREE.HalfFloatType } : {}) })
         await renderer.init()
         renderer.setPixelRatio(window.devicePixelRatio)
         renderer.setSize(window.innerWidth, window.innerHeight)
+        // The environment is HDR, so it needs tone mapping and exposure control, see below.
+        renderer.toneMapping = THREE.ACESFilmicToneMapping
         document.body.appendChild(renderer.domElement)
 
         // Compile the encoder in the background while the image loads.
@@ -195,7 +230,7 @@
         envMap.sourceTexture = cube.texture
         // The cube map is not managed by three.js, destroy it when the texture is disposed.
         envMap.addEventListener("dispose", () => cube.texture.destroy())
-        envMap.colorSpace = THREE.SRGBColorSpace
+        envMap.colorSpace = THREE.LinearSRGBColorSpace
 
         const scene = new THREE.Scene()
         scene.background = envMap
@@ -222,15 +257,103 @@
           renderer.setSize(window.innerWidth, window.innerHeight)
         })
 
+        // Auto exposure: the scene is rendered without tone mapping to a small float target, and the geometric mean of
+        // the luminance is read back. The exposure moves towards the value that maps that mean to middle gray, with
+        // a time constant, so that it adapts gradually, like an eye, when the camera turns to the sun or to the shade.
+        const METER_SIZE = [64, 32]
+        const MIDDLE_GRAY = 0.18
+        const ADAPTATION_TIME = 0.6 // seconds
+        const meterTarget = new THREE.RenderTarget(METER_SIZE[0], METER_SIZE[1], { type: THREE.FloatType, depthBuffer: false })
+
+        const toneMappings = {
+          none: THREE.NoToneMapping,
+          linear: THREE.LinearToneMapping,
+          reinhard: THREE.ReinhardToneMapping,
+          cineon: THREE.CineonToneMapping,
+          aces: THREE.ACESFilmicToneMapping,
+          agx: THREE.AgXToneMapping,
+          neutral: THREE.NeutralToneMapping
+        }
+
+        const ui = {
+          panel: document.getElementById("controls"),
+          toneMapping: document.getElementById("toneMapping"),
+          autoExposure: document.getElementById("autoExposure"),
+          ev: document.getElementById("ev"),
+          evLabel: document.getElementById("evLabel"),
+          evValue: document.getElementById("evValue"),
+          exposure: document.getElementById("exposureValue")
+        }
+        ui.panel.hidden = false
+        // The tone mappers compress to the SDR range, which defeats an HDR canvas. They are still available.
+        ui.toneMapping.value = hdrOutput ? "none" : "aces"
+
+        let adaptedExposure = 1 // What the auto exposure has converged to, before the bias.
+        let metering = false
+        let lastMeter = performance.now()
+
+        function updateExposure() {
+          const bias = Math.pow(2, Number(ui.ev.value))
+          renderer.toneMappingExposure = (ui.autoExposure.checked ? adaptedExposure : 1) * bias
+          ui.exposure.textContent = `${renderer.toneMappingExposure.toFixed(2)}`
+          ui.evValue.textContent = `${Number(ui.ev.value) >= 0 ? "+" : ""}${Number(ui.ev.value).toFixed(1)} EV`
+        }
+
+        function updateUI() {
+          renderer.toneMapping = toneMappings[ui.toneMapping.value]
+          ui.evLabel.textContent = ui.autoExposure.checked ? "Exposure bias" : "Exposure"
+          updateExposure()
+        }
+        ui.toneMapping.addEventListener("change", updateUI)
+        ui.autoExposure.addEventListener("change", updateUI)
+        ui.ev.addEventListener("input", updateUI)
+        updateUI()
+
+        async function meterExposure() {
+          if (metering) return // The readback of the previous frame is still in flight.
+          metering = true
+          try {
+            const toneMapping = renderer.toneMapping
+            renderer.toneMapping = THREE.NoToneMapping
+            renderer.setRenderTarget(meterTarget)
+            renderer.render(scene, camera)
+            renderer.setRenderTarget(null)
+            renderer.toneMapping = toneMapping
+
+            const pixels = await renderer.readRenderTargetPixelsAsync(meterTarget, 0, 0, METER_SIZE[0], METER_SIZE[1])
+
+            let logSum = 0
+            for (let i = 0; i < pixels.length; i += 4) {
+              const luminance = 0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2]
+              logSum += Math.log(Math.max(luminance, 1e-4))
+            }
+            const average = Math.exp(logSum / (pixels.length / 4))
+            const target = THREE.MathUtils.clamp(MIDDLE_GRAY / average, 0.05, 16)
+
+            const now = performance.now()
+            const blend = 1 - Math.exp(-(now - lastMeter) / 1000 / ADAPTATION_TIME)
+            lastMeter = now
+            // Adapt in log space, so that going up and down takes the same time.
+            adaptedExposure = Math.exp(Math.log(adaptedExposure) + (Math.log(target) - Math.log(adaptedExposure)) * blend)
+            updateExposure()
+          } finally {
+            metering = false
+          }
+        }
+
         const megabytes = bytes => `${(bytes / (1024 * 1024)).toFixed(1)} MB`
         info.textContent =
           `${cube.sparkFormat} cube map, ${FACE_SIZE}x${FACE_SIZE} faces with mips\n` +
-          `Memory: ${megabytes(cube.compressedBytes)} (${megabytes(cube.uncompressedBytes)} as RGBA8)\n` +
+          `Memory: ${megabytes(cube.compressedBytes)} (${megabytes(cube.uncompressedBytes)} as RGBA16F)\n` +
           `Bake time: ${bakeTime.toFixed(0)} ms\n` +
+          (hdrOutput
+            ? `HDR output (rgba16float canvas)${matchMedia("(dynamic-range: high)").matches ? "" : ", but this display is not HDR"}\n`
+            : `SDR output, add ?hdr to the URL for HDR output\n`) +
           `Drag to orbit, scroll to zoom`
 
         renderer.setAnimationLoop(() => {
           controls.update()
+          if (ui.autoExposure.checked) meterExposure()
           renderer.render(scene, camera)
         })
 
@@ -238,6 +361,7 @@
         window.sparkTeardown = () => {
           renderer.setAnimationLoop(null)
           envMap.dispose()
+          meterTarget.dispose()
           sphere.geometry.dispose()
           sphere.material.dispose()
           controls.dispose()
