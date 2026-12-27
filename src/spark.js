@@ -14,85 +14,61 @@ import {
 const SparkFormat = {
   ASTC_4x4_RGB: 0,
   ASTC_4x4_RGBA: 1,
-  // ASTC_4x4_RGBM: 2,
-  // ASTC_6x6_RGB: 3,
-  EAC_R: 4,
-  EAC_RG: 5,
-  ETC2_RGB: 6,
-  // ETC2_RGBA: 7,
-  // ETC2_RGBM: 8,
-  BC1_RGB: 9,
-  // BC3_RGBA: 10,
-  // BC3_YCoCg: 11,
-  // BC3_RGBM: 12,
-  BC4_R: 13,
-  BC5_RG: 14,
-  // BC6H_RGB: 15,
-  BC7_RGB: 16,
-  BC7_RGBA: 17
+  ASTC_4x4_HDR_RGB: 2,
+  EAC_R: 3,
+  EAC_RG: 4,
+  ETC2_RGB: 5,
+  BC1_RGB: 6,
+  BC4_R: 7,
+  BC5_RG: 8,
+  BC6H_RGB: 9,
+  BC7_RGB: 10,
+  BC7_RGBA: 11
 }
 
 const SparkFormatName = [
   /* 0  */ "astc-4x4-rgb", // ASTC_4x4_RGB
   /* 1  */ "astc-4x4-rgba", // ASTC_4x4_RGBA
-  /* 2  */ null,
-  /* 3  */ null,
-  /* 4  */ "eac-r", // EAC_R
-  /* 5  */ "eac-rg", // EAC_RG
-  /* 6  */ "etc2-rgb", // ETC2_RGB
-  /* 7  */ null,
-  /* 8  */ null,
-  /* 9  */ "bc1-rgb", // BC1_RGB
-  /* 10 */ null,
-  /* 11 */ null,
-  /* 12 */ null,
-  /* 13 */ "bc4-r", // BC4_R
-  /* 14 */ "bc5-rg", // BC5_RG
-  /* 15 */ null,
-  /* 16 */ "bc7-rgb", // BC7_RGB
-  /* 17 */ "bc7-rgba" // BC7_RGBA
+  /* 2  */ "astc-4x4-hdr-rgb", // ASTC_4x4_HDR_RGB
+  /* 3  */ "eac-r", // EAC_R
+  /* 4  */ "eac-rg", // EAC_RG
+  /* 5  */ "etc2-rgb", // ETC2_RGB
+  /* 6  */ "bc1-rgb", // BC1_RGB
+  /* 7  */ "bc4-r", // BC4_R
+  /* 8  */ "bc5-rg", // BC5_RG
+  /* 9  */ "bc6h-rgb", // BC6H_RGB
+  /* 10 */ "bc7-rgb", // BC7_RGB
+  /* 11 */ "bc7-rgba" // BC7_RGBA
 ]
 
 const SparkShaderFiles = [
   /* 0  */ "spark_astc_rgb.wgsl", // ASTC_4x4_RGB
   /* 1  */ "spark_astc_rgba.wgsl", // ASTC_4x4_RGBA
-  /* 2  */ null,
-  /* 3  */ null,
-  /* 4  */ "spark_eac_r.wgsl", // EAC_R
-  /* 5  */ "spark_eac_rg.wgsl", // EAC_RG
-  /* 6  */ "spark_etc2_rgb.wgsl", // ETC2_RGB
-  /* 7  */ null,
-  /* 8  */ null,
-  /* 9  */ "spark_bc1_rgb.wgsl", // BC1_RGB
-  /* 10 */ null,
-  /* 11 */ null,
-  /* 12 */ null,
-  /* 13 */ "spark_bc4_r.wgsl", // BC4_R
-  /* 14 */ "spark_bc5_rg.wgsl", // BC5_RG
-  /* 15 */ null,
-  /* 16 */ "spark_bc7_rgb.wgsl", // BC7_RGB
-  /* 17 */ "spark_bc7_rgba.wgsl" // BC7_RGBA
+  /* 2  */ "spark_astc_hdr_rgb.wgsl", // ASTC_4x4_HDR_RGB
+  /* 3  */ "spark_eac_r.wgsl", // EAC_R
+  /* 4  */ "spark_eac_rg.wgsl", // EAC_RG
+  /* 5  */ "spark_etc2_rgb.wgsl", // ETC2_RGB
+  /* 6  */ "spark_bc1_rgb.wgsl", // BC1_RGB
+  /* 7  */ "spark_bc4_r.wgsl", // BC4_R
+  /* 8  */ "spark_bc5_rg.wgsl", // BC5_RG
+  /* 9  */ "spark_bc6h_rgb.wgsl", // BC6H_RGB
+  /* 10 */ "spark_bc7_rgb.wgsl", // BC7_RGB
+  /* 11 */ "spark_bc7_rgba.wgsl" // BC7_RGBA
 ]
 
 const SparkBlockSize = [
   /* 0  */ 16, // ASTC_4x4_RGB
   /* 1  */ 16, // ASTC_4x4_RGBA
-  /* 2  */ 0,
-  /* 3  */ 0,
-  /* 4  */ 8, // EAC_R
-  /* 5  */ 16, // EAC_RG
-  /* 6  */ 8, // ETC2_RGB
-  /* 7  */ 0,
-  /* 8  */ 0,
-  /* 9  */ 8, // BC1_RGB
-  /* 10 */ 0,
-  /* 11 */ 0,
-  /* 12 */ 0,
-  /* 13 */ 8, // BC4_R
-  /* 14 */ 16, // BC5_RG
-  /* 15 */ 0,
-  /* 16 */ 16, // BC7_RGB
-  /* 17 */ 16 // BC7_RGB
+  /* 2  */ 16, // ASTC_4x4_HDR_RGB
+  /* 3  */ 8, // EAC_R
+  /* 4  */ 16, // EAC_RG
+  /* 5  */ 8, // ETC2_RGB
+  /* 6  */ 8, // BC1_RGB
+  /* 7  */ 8, // BC4_R
+  /* 8  */ 16, // BC5_RG
+  /* 9  */ 16, // BC6H_RGB
+  /* 10 */ 16, // BC7_RGB
+  /* 11 */ 16 // BC7_RGBA
 ]
 
 const ColorMode = {
@@ -116,10 +92,13 @@ const SparkFormatMap = Object.freeze({
   "bc5-rg": SparkFormat.BC5_RG,
   "bc7-rgb": SparkFormat.BC7_RGB,
   "bc7-rgba": SparkFormat.BC7_RGBA,
+  "bc6h-rgb": SparkFormat.BC6H_RGB,
+  "astc-4x4-hdr-rgb": SparkFormat.ASTC_4x4_HDR_RGB,
 
   // aliases:
   "astc-rgb": SparkFormat.ASTC_4x4_RGB,
   "astc-rgba": SparkFormat.ASTC_4x4_RGBA,
+  "astc-hdr-rgb": SparkFormat.ASTC_4x4_HDR_RGB,
 
   // webgpu aliases:
   "bc1-rgba-unorm": SparkFormat.BC1_RGB,
@@ -128,58 +107,51 @@ const SparkFormatMap = Object.freeze({
   "bc5-rg-unorm": SparkFormat.BC5_RG,
   "bc7-rgba-unorm": SparkFormat.BC7_RGBA,
   "bc7-rgba-unorm-srgb": SparkFormat.BC7_RGBA,
+  "bc6h-rgb-ufloat": SparkFormat.BC6H_RGB,
   "etc2-rgb8unorm": SparkFormat.ETC2_RGB,
   "etc2-rgb8unorm-srgb": SparkFormat.ETC2_RGB,
   "eac-r11unorm": SparkFormat.EAC_R,
   "eac-rg11unorm": SparkFormat.EAC_RG,
   "astc-4x4-unorm": SparkFormat.ASTC_4x4_RGBA,
-  "astc-4x4-unorm-srgb": SparkFormat.ASTC_4x4_RGBA
+  "astc-4x4-unorm-srgb": SparkFormat.ASTC_4x4_RGBA,
+  "astc-4x4-ufloat": SparkFormat.ASTC_4x4_HDR_RGB,
 })
 
 const SparkWebGPUFormats = [
   /* 0  */ "astc-4x4-unorm", // ASTC_4x4_RGB
   /* 1  */ "astc-4x4-unorm", // ASTC_4x4_RGBA
-  /* 2  */ null,
-  /* 3  */ null,
-  /* 4  */ "eac-r11unorm", // EAC_R
-  /* 5  */ "eac-rg11unorm", // EAC_RG
-  /* 6  */ "etc2-rgb8unorm", // ETC2_RGB
-  /* 7  */ null,
-  /* 8  */ null,
-  /* 9  */ "bc1-rgba-unorm", // BC1_RGB
-  /* 10 */ null,
-  /* 11 */ null,
-  /* 12 */ null,
-  /* 13 */ "bc4-r-unorm", // BC4_R
-  /* 14 */ "bc5-rg-unorm", // BC5_RG
-  /* 15 */ null,
-  /* 16 */ "bc7-rgba-unorm", // BC7_RGB
-  /* 17 */ "bc7-rgba-unorm" // BC7_RGB
+  /* 2  */ "astc-4x4-unorm", // ASTC_4x4_HDR_RGB
+  /* 3  */ "eac-r11unorm", // EAC_R
+  /* 4  */ "eac-rg11unorm", // EAC_RG
+  /* 5  */ "etc2-rgb8unorm", // ETC2_RGB
+  /* 6  */ "bc1-rgba-unorm", // BC1_RGB
+  /* 7  */ "bc4-r-unorm", // BC4_R
+  /* 8  */ "bc5-rg-unorm", // BC5_RG
+  /* 9  */ "bc6h-rgb-ufloat", // BC6H_RGB
+  /* 10 */ "bc7-rgba-unorm", // BC7_RGB
+  /* 11 */ "bc7-rgba-unorm" // BC7_RGBA
 ]
 
 const SparkFormatIsRGB = [
   /* 0  */ true, // ASTC_4x4_RGB
   /* 1  */ true, // ASTC_4x4_RGBA
-  /* 2  */ null,
-  /* 3  */ null,
-  /* 4  */ false, // EAC_R
-  /* 5  */ false, // EAC_RG
-  /* 6  */ true, // ETC2_RGB
-  /* 7  */ null,
-  /* 8  */ null,
-  /* 9  */ true, // BC1_RGB
-  /* 10 */ null,
-  /* 11 */ null,
-  /* 12 */ null,
-  /* 13 */ false, // BC4_R
-  /* 14 */ false, // BC5_RG
-  /* 15 */ null,
-  /* 16 */ true, // BC7_RGB
-  /* 17 */ true // BC7_RGB
+  /* 2  */ false, // ASTC_4x4_HDR_RGB (HDR, no sRGB)
+  /* 3  */ false, // EAC_R
+  /* 4  */ false, // EAC_RG
+  /* 5  */ true, // ETC2_RGB
+  /* 6  */ true, // BC1_RGB
+  /* 7  */ false, // BC4_R
+  /* 8  */ false, // BC5_RG
+  /* 9  */ false, // BC6H_RGB (HDR, no sRGB)
+  /* 10 */ true, // BC7_RGB
+  /* 11 */ true // BC7_RGBA
 ]
 
 function isFormatRGB(format) {
   return SparkFormatIsRGB[format]
+}
+function isFormatHDR(format) {
+  return format == SparkFormat.BC6H_RGB || format == SparkFormat.ASTC_4x4_HDR_RGB
 }
 function isFormatAlpha(format) {
   return format == SparkFormat.ASTC_4x4_RGBA || format == SparkFormat.BC7_RGBA
@@ -202,9 +174,18 @@ function detectWebGPUFormats(device) {
   const supportedFormats = new Set()
 
   const formatMap = {
-    "texture-compression-bc": [SparkFormat.BC1_RGB, SparkFormat.BC4_R, SparkFormat.BC5_RG, SparkFormat.BC7_RGB, SparkFormat.BC7_RGBA],
+    "texture-compression-bc": [
+      SparkFormat.BC1_RGB,
+      SparkFormat.BC4_R,
+      SparkFormat.BC5_RG,
+      SparkFormat.BC7_RGB,
+      SparkFormat.BC7_RGBA,
+      SparkFormat.BC6H_RGB
+    ],
     "texture-compression-etc2": [SparkFormat.ETC2_RGB, SparkFormat.EAC_R, SparkFormat.EAC_RG],
-    "texture-compression-astc": [SparkFormat.ASTC_4x4_RGB, SparkFormat.ASTC_4x4_RGBA]
+    "texture-compression-astc": [SparkFormat.ASTC_4x4_RGB, SparkFormat.ASTC_4x4_RGBA],
+    // This is not an official WebGPU feature yet. See: https://github.com/gpuweb/gpuweb/pull/11154
+    "texture-compression-astc-hdr": [SparkFormat.ASTC_4x4_HDR_RGB]
   }
 
   for (const [feature, formats] of Object.entries(formatMap)) {
@@ -280,6 +261,7 @@ class Spark {
   #sharpMipmapPipeline
   #resizePipeline
   #flipYPipeline
+  #hdrUtilPipelines = null // rgba16float variants: { mipmap, resize, flipY }, created on first HDR encode
   #detectChannelCountPipeline
 
   #defaultSampler
@@ -418,6 +400,7 @@ class Spark {
    * @param {string} [options.format="rgb"]
    * @param {boolean} [options.preferLowQuality=false]
    * @param {boolean} [options.srgb=false]
+   * @param {boolean} [options.hdr=false] Select an HDR format (BC6H or ASTC HDR) instead of an LDR one.
    * @returns {{format: string, sparkFormat: string, srgb: boolean, blockSize: number}}
    *          The WebGPU texture format, the Spark format name, whether it is sRGB, and the bytes per 4x4 block.
    *
@@ -431,9 +414,9 @@ class Spark {
     if (formatOption == "auto") {
       throw new Error('resolveFormat does not support format "auto"; specify a channel mask such as "rgb" instead.')
     }
-    const format = this.#getPreferredFormat(formatOption, options.preferLowQuality)
+    const format = this.#getPreferredFormat(formatOption, options.preferLowQuality, !!options.hdr)
     if (format === undefined) {
-      throw new Error(`Unsupported format: ${formatOption}`)
+      throw new Error(options.hdr || formatOption == "hdr" ? `Unsupported HDR format: ${formatOption}` : `Unsupported format: ${formatOption}`)
     }
     const srgb = !!((options.srgb || formatOption.endsWith("srgb")) && isFormatRGB(format))
     return {
@@ -485,6 +468,11 @@ class Spark {
       features.push("texture-compression-astc")
     }
 
+    // ASTC HDR profile, for the astc-4x4-hdr-rgb format. No browser reports it yet: https://github.com/gpuweb/gpuweb/pull/11154
+    if (adapter.features.has("texture-compression-astc-hdr")) {
+      features.push("texture-compression-astc-hdr")
+    }
+
     // Request f16 support.
     if (adapter.features.has("shader-f16")) {
       features.push("shader-f16")
@@ -524,6 +512,11 @@ class Spark {
       const image = direct ? source : source instanceof Blob ? await loadImageFromBlob(source) : await loadImage(source)
 
       try {
+        // Floating point textures are assumed to hold HDR data.
+        if (image instanceof GPUTexture && /float$/.test(image.format) && !image.format.startsWith("depth")) {
+          options.hdr = true
+        }
+
         options.format = "auto"
         const format = await this.#getBestMatchingFormat(options, image)
 
@@ -590,6 +583,13 @@ class Spark {
    * @param {boolean} [options.srgb=false]
    *        Whether to encode the image in an sRGB format. Also affects mipmap generation.
    *        The `srgb` mode can also be inferred from the `format`.
+   *
+   * @param {boolean} [options.hdr=false]
+   *        Encode the image in an HDR format: BC6H or ASTC 4x4 HDR, depending on device
+   *        support. Only RGB is supported, the alpha channel is ignored, and `srgb` has no effect.
+   *        Use it with floating point source textures (e.g. rgba16float). The "hdr" format and explicit "bc6h-rgb"
+   *        and "astc-4x4-hdr-rgb" formats imply `hdr`. Mipmaps are generated in rgba16float with a box filter.
+   *        Resizing, flipping, or generating mipmaps of rgba32float sources requires "float32-filterable".
    *
    * @param {boolean} [options.normal=false]
    *        Interpret the image as a normal map. Affects automatic format selection,
@@ -670,6 +670,8 @@ class Spark {
     // queue.submit() must run without suspending, otherwise a concurrent encodeTexture()
     // call could overwrite or reallocate the cached textures and buffers underneath us.
     const pipeline = await this.#loadPipeline(format)
+    const hdr = isFormatHDR(format)
+    const hdrUtil = hdr ? await this.#loadHdrUtilPipelines() : null
 
     // Round up the size to meet WebGPU's 4-texel alignment requirement, unless the texture-compression-unaligned
     // feature lifts it. Only the top mip level of a compressed texture is subject to it.
@@ -694,7 +696,7 @@ class Spark {
       colorMode = this.#compatibilityMode ? ColorMode.sRGBManual : ColorMode.sRGB
     }
     if (isFormatAlpha(format)) colorMode |= ColorMode.Alpha
-    if (options.normal) colorMode = ColorMode.Normal
+    if (options.normal && !hdr) colorMode = ColorMode.Normal
 
     const webgpuFormat = SparkWebGPUFormats[format] + (srgb ? "-srgb" : "")
 
@@ -738,20 +740,24 @@ class Spark {
     }
 
     // @@ We could potentially use a smaller format if the compressed format has fewer channels.
-    const inputFormat = options.input_bgra ? "bgra8unorm" : "rgba8unorm"
+    // HDR input is always converted to rgba16float, which has enough range and precision for the HDR encoders.
+    const inputFormat = hdr ? "rgba16float" : options.input_bgra ? "bgra8unorm" : "rgba8unorm"
 
     // Compatibility mode forbits multi-format views, so we do not alias and rely on sRGBManual in the shader.
-    const inputViewFormats = this.#compatibilityMode
-      ? undefined
-      : options.input_bgra
-        ? srgb
-          ? ["bgra8unorm", "bgra8unorm-srgb"]
-          : ["bgra8unorm"]
-        : srgb
-          ? ["rgba8unorm", "rgba8unorm-srgb"]
-          : ["rgba8unorm"]
+    const inputViewFormats =
+      this.#compatibilityMode || hdr
+        ? undefined
+        : options.input_bgra
+          ? srgb
+            ? ["bgra8unorm", "bgra8unorm-srgb"]
+            : ["bgra8unorm"]
+          : srgb
+            ? ["rgba8unorm", "rgba8unorm-srgb"]
+            : ["rgba8unorm"]
 
-    const needsProcessing = options.flipY || width != srcWidth || height != srcHeight
+    // Float textures cannot be copied to a texture of a different format, so convert them in the process pass.
+    const needsFormatConversion = hdr && image instanceof GPUTexture && generateMipmaps && image.format != inputFormat
+    const needsProcessing = options.flipY || width != srcWidth || height != srcHeight || needsFormatConversion
 
     if (!needsProcessing && !(image instanceof GPUTexture)) {
       inputUsage |= GPUTextureUsage.RENDER_ATTACHMENT // This is only necessary for the copyExternalImageToTexture codepath.
@@ -809,7 +815,7 @@ class Spark {
 
     if (needsProcessing) {
       if (image instanceof GPUTexture) {
-        this.#processInputTexture(commandEncoder, image, inputTexture, width, height, srgb, options.flipY)
+        this.#processInputTexture(commandEncoder, image, inputTexture, width, height, srgb, options.flipY, hdrUtil)
       } else {
         // Create or reuse temporary texture using the input size. Exact size only: the resize
         // and flip shaders sample it with normalized coordinates over the whole texture.
@@ -841,7 +847,7 @@ class Spark {
 
         this.#device.queue.copyExternalImageToTexture({ source: image }, { texture: tmpTexture }, { width: srcWidth, height: srcHeight })
 
-        this.#processInputTexture(commandEncoder, tmpTexture, inputTexture, width, height, colorMode, options.flipY)
+        this.#processInputTexture(commandEncoder, tmpTexture, inputTexture, width, height, colorMode, options.flipY, hdrUtil)
       }
     } else {
       if (image instanceof GPUTexture) {
@@ -870,7 +876,8 @@ class Spark {
         colorMode,
         options.mipsAlphaScale,
         options.mipmapFilter,
-        options.wrap
+        options.wrap,
+        hdrUtil
       )
     }
 
@@ -1288,6 +1295,39 @@ class Spark {
     })
   }
 
+  // Utility pipelines that write rgba16float instead of rgba8unorm. There is no sharp filter, since its negative
+  // lobes can produce out of range values with HDR data.
+  #loadHdrUtilPipelines() {
+    if (this.#hdrUtilPipelines) return this.#hdrUtilPipelines
+
+    this.#hdrUtilPipelines = (async () => {
+      let code = await shaders["utils.wgsl"]()
+      code = code.replace("texture_storage_2d<rgba8unorm, write>", "texture_storage_2d<rgba16float, write>")
+      const module = this.#device.createShaderModule({ code, label: "utils-hdr" })
+
+      if (this.#useFragmentShader) {
+        const make = (label, entryPoint) =>
+          this.#device.createRenderPipeline({
+            label,
+            layout: "auto",
+            vertex: { module, entryPoint: "fullscreen_vs" },
+            fragment: { module, entryPoint, targets: [{ format: "rgba16float" }] },
+            primitive: { topology: "triangle-strip", stripIndexFormat: "uint32" }
+          })
+        return {
+          mipmap: { rgba16float: make("mipmap-pipeline-rgba16float", "mipmap_fs") },
+          resize: { rgba16float: make("resize-pipeline-rgba16float", "resize_fs") },
+          flipY: { rgba16float: make("flip-y-pipeline-rgba16float", "flipy_fs") }
+        }
+      }
+
+      const make = entryPoint => this.#device.createComputePipeline({ layout: "auto", compute: { module, entryPoint } })
+      return { mipmap: make("mipmap"), resize: make("resize"), flipY: make("flipy") }
+    })()
+
+    return this.#hdrUtilPipelines
+  }
+
   #loadPipeline(format) {
     if (this.#pipelines[format]) {
       return this.#pipelines[format]
@@ -1350,11 +1390,25 @@ class Spark {
     return this.#supportedFormats.has(format)
   }
 
-  #getPreferredFormat(format, preferLowQuality) {
+  #getPreferredFormat(format, preferLowQuality, hdr = false) {
+    // The "hdr" format name implies hdr.
+    if (format == "hdr") hdr = true
+
     // First check if the format is an explicit format.
     const explicitFormat = SparkFormatMap[format]
     if (explicitFormat != undefined && this.#isFormatSupported(explicitFormat)) {
       return explicitFormat
+    }
+
+    // HDR formats only support RGB. Generic names like "rgb" or "astc" resolve to them when hdr is set.
+    if (hdr) {
+      const hdrOrder = ["bc6h-rgb", "astc-4x4-hdr-rgb"]
+      for (const key of hdrOrder) {
+        if ((format == "rgb" || format == "hdr" || key.includes(format)) && this.#isFormatSupported(SparkFormatMap[key])) {
+          return SparkFormatMap[key]
+        }
+      }
+      return undefined
     }
 
     // Otherwise, try to match it based on the preferenceOrder. Formats are sorted by number of channel and quality.
@@ -1372,6 +1426,9 @@ class Spark {
 
   async #getBestMatchingFormat(options, image) {
     if (options.format == undefined) {
+      options.format = "rgb"
+    } else if (options.format == "auto" && options.hdr) {
+      // HDR content has no alpha or normal variants, just pick the best supported RGB format.
       options.format = "rgb"
     } else if (options.format == "auto") {
       if (options.srgb) {
@@ -1416,9 +1473,9 @@ class Spark {
       throw new Error("No supported format found.")
     }
 
-    const format = this.#getPreferredFormat(options.format, options.preferLowQuality)
+    const format = this.#getPreferredFormat(options.format, options.preferLowQuality, !!options.hdr)
     if (format === undefined) {
-      throw new Error(`Unsupported format: ${options.format}`)
+      throw new Error(options.hdr || options.format == "hdr" ? `Unsupported HDR format: ${options.format}` : `Unsupported format: ${options.format}`)
     }
 
     return format
@@ -1538,9 +1595,9 @@ class Spark {
   }
 
   // Apply scaling and flipY transform.
-  #processInputTexture(encoder, inputTexture, outputTexture, width, height, colorMode, flipY) {
+  #processInputTexture(encoder, inputTexture, outputTexture, width, height, colorMode, flipY, hdrUtil) {
     if (this.#useFragmentShader) {
-      this.#processInputTextureFragmentShader(encoder, inputTexture, outputTexture, width, height, colorMode, flipY)
+      this.#processInputTextureFragmentShader(encoder, inputTexture, outputTexture, width, height, colorMode, flipY, hdrUtil)
       return
     }
 
@@ -1548,7 +1605,7 @@ class Spark {
 
     const pass = encoder.beginComputePass()
 
-    const pipeline = flipY ? this.#flipYPipeline : this.#resizePipeline
+    const pipeline = hdrUtil ? (flipY ? hdrUtil.flipY : hdrUtil.resize) : flipY ? this.#flipYPipeline : this.#resizePipeline
 
     pass.setPipeline(pipeline)
 
@@ -1560,7 +1617,7 @@ class Spark {
           resource: inputTexture.createView({
             baseMipLevel: 0,
             mipLevelCount: 1,
-            format: (colorMode & ColorMode.sRGB) != 0 ? "rgba8unorm-srgb" : "rgba8unorm",
+            format: hdrUtil ? inputTexture.format : (colorMode & ColorMode.sRGB) != 0 ? "rgba8unorm-srgb" : "rgba8unorm",
             usage: GPUTextureUsage.TEXTURE_BINDING
           })
         },
@@ -1570,7 +1627,7 @@ class Spark {
             baseMipLevel: 0,
             mipLevelCount: 1,
             dimension: "2d",
-            format: "rgba8unorm",
+            format: hdrUtil ? "rgba16float" : "rgba8unorm",
             usage: GPUTextureUsage.STORAGE_BINDING
           })
         },
@@ -1589,14 +1646,16 @@ class Spark {
   }
 
   // Apply scaling and flipY transform.
-  #processInputTextureFragmentShader(encoder, inputTexture, outputTexture, width, height, colorMode, flipY) {
+  #processInputTextureFragmentShader(encoder, inputTexture, outputTexture, width, height, colorMode, flipY, hdrUtil) {
     const format = inputTexture.format + ((colorMode & ColorMode.sRGB) != 0 ? "-srgb" : "")
+    // HDR sources can have any float format, but the destination is always rgba16float.
+    const dstFormat = hdrUtil ? "rgba16float" : format
 
     const dstView = outputTexture.createView({
       baseMipLevel: 0,
       mipLevelCount: 1,
       dimension: "2d",
-      format: format,
+      format: dstFormat,
       usage: GPUTextureUsage.RENDER_ATTACHMENT
     })
 
@@ -1613,7 +1672,8 @@ class Spark {
 
     this.#updateUniformBuffer(0, colorMode)
 
-    const pipeline = flipY ? this.#flipYPipeline[format] : this.#resizePipeline[format]
+    const pipelines = hdrUtil ? { flipY: hdrUtil.flipY, resize: hdrUtil.resize } : { flipY: this.#flipYPipeline, resize: this.#resizePipeline }
+    const pipeline = (flipY ? pipelines.flipY : pipelines.resize)[dstFormat]
     pass.setPipeline(pipeline)
 
     const bindGroup = this.#device.createBindGroup({
@@ -1642,7 +1702,7 @@ class Spark {
     pass.end()
   }
 
-  #generateMipmaps(encoder, texture, mipmapCount, width, height, colorMode, mipsAlphaScale, mipmapFilter, wrap) {
+  #generateMipmaps(encoder, texture, mipmapCount, width, height, colorMode, mipsAlphaScale, mipmapFilter, wrap, hdrUtil) {
     // Each destination level gets its own uniform slot so all levels can be recorded up front.
     // Without per-level alpha scaling every level shares slot 0.
     const hasAlphaScale = mipsAlphaScale != undefined && mipsAlphaScale.length > 0
@@ -1663,7 +1723,7 @@ class Spark {
       for (let level = 1; level < mipmapCount; level++) {
         w = Math.max(1, Math.floor(w / 2))
         h = Math.max(1, Math.floor(h / 2))
-        this.#generateMipLevelFragmentShader(encoder, texture, level - 1, level, w, h, colorMode, slotForLevel(level))
+        this.#generateMipLevelFragmentShader(encoder, texture, level - 1, level, w, h, colorMode, slotForLevel(level), hdrUtil)
       }
     } else {
       const pass = encoder.beginComputePass()
@@ -1671,8 +1731,9 @@ class Spark {
       // The sharp filter also assumes that the levels are half the size of the previous ones, so non power of
       // two images use the box filter, which weights each texel by the area of the footprint that it covers.
       const isPowerOfTwo = n => (n & (n - 1)) === 0
-      const useSharp = mipmapFilter !== "box" && (colorMode & ColorMode.Alpha) == 0 && isPowerOfTwo(width) && isPowerOfTwo(height)
-      const pipeline = useSharp ? this.#sharpMipmapPipeline : this.#mipmapPipeline
+      // HDR data always uses the box filter: the negative lobes of the sharp filter can cause problems with HDR values.
+      const useSharp = !hdrUtil && mipmapFilter !== "box" && (colorMode & ColorMode.Alpha) == 0 && isPowerOfTwo(width) && isPowerOfTwo(height)
+      const pipeline = hdrUtil ? hdrUtil.mipmap : useSharp ? this.#sharpMipmapPipeline : this.#mipmapPipeline
       const layout = pipeline.getBindGroupLayout(0)
       // Only the sharp filter reads outside of the texture, using the address mode of the sampler.
       const sampler = this.#wrapSamplers[wrap] ?? this.#wrapSamplers.clamp
@@ -1682,14 +1743,14 @@ class Spark {
       for (let level = 1; level < mipmapCount; level++) {
         w = Math.max(1, Math.floor(w / 2))
         h = Math.max(1, Math.floor(h / 2))
-        this.#generateMipLevel(pass, layout, sampler, texture, level - 1, level, w, h, colorMode, slotForLevel(level))
+        this.#generateMipLevel(pass, layout, sampler, texture, level - 1, level, w, h, colorMode, slotForLevel(level), hdrUtil)
       }
 
       pass.end()
     }
   }
 
-  #generateMipLevel(pass, layout, sampler, texture, srcLevel, dstLevel, width, height, colorMode, slot) {
+  #generateMipLevel(pass, layout, sampler, texture, srcLevel, dstLevel, width, height, colorMode, slot, hdrUtil) {
     const bindGroup = this.#device.createBindGroup({
       layout: layout,
       entries: [
@@ -1698,7 +1759,7 @@ class Spark {
           resource: texture.createView({
             baseMipLevel: srcLevel,
             mipLevelCount: 1,
-            format: (colorMode & ColorMode.sRGB) != 0 ? "rgba8unorm-srgb" : "rgba8unorm",
+            format: hdrUtil ? "rgba16float" : (colorMode & ColorMode.sRGB) != 0 ? "rgba8unorm-srgb" : "rgba8unorm",
             usage: GPUTextureUsage.TEXTURE_BINDING
           })
         },
@@ -1708,7 +1769,7 @@ class Spark {
             baseMipLevel: dstLevel,
             mipLevelCount: 1,
             dimension: "2d",
-            format: "rgba8unorm",
+            format: hdrUtil ? "rgba16float" : "rgba8unorm",
             usage: GPUTextureUsage.STORAGE_BINDING
           })
         },
@@ -1724,8 +1785,10 @@ class Spark {
     pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8))
   }
 
-  #generateMipLevelFragmentShader(encoder, texture, srcLevel, dstLevel, width, height, colorMode, slot) {
+  #generateMipLevelFragmentShader(encoder, texture, srcLevel, dstLevel, width, height, colorMode, slot, hdrUtil) {
     const format = texture.format + ((colorMode & ColorMode.sRGB) != 0 ? "-srgb" : "")
+
+    const mipmapPipeline = (hdrUtil ? hdrUtil.mipmap : this.#mipmapPipeline)[format]
 
     const dstView = texture.createView({
       baseMipLevel: dstLevel,
@@ -1747,7 +1810,7 @@ class Spark {
     })
 
     const bindGroup = this.#device.createBindGroup({
-      layout: this.#mipmapPipeline[format].getBindGroupLayout(0),
+      layout: mipmapPipeline.getBindGroupLayout(0),
       entries: [
         {
           binding: 0,
@@ -1766,7 +1829,7 @@ class Spark {
       ]
     })
 
-    pass.setPipeline(this.#mipmapPipeline[format])
+    pass.setPipeline(mipmapPipeline)
     pass.setBindGroup(0, bindGroup)
     pass.draw(4, 1, 0, 0)
 

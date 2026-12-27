@@ -5,79 +5,67 @@ import { assert, loadImage, loadImageFromBlob, parseCacheTempResources, resolveO
 const SparkFormat = {
   ASTC_4x4_RGB: 0,
   ASTC_4x4_RGBA: 1,
-  EAC_R: 4,
-  EAC_RG: 5,
-  ETC2_RGB: 6,
-  BC1_RGB: 9,
-  BC4_R: 13,
-  BC5_RG: 14,
-  BC7_RGB: 16,
-  BC7_RGBA: 17
+  ASTC_4x4_HDR_RGB: 2,
+  EAC_R: 3,
+  EAC_RG: 4,
+  ETC2_RGB: 5,
+  BC1_RGB: 6,
+  BC4_R: 7,
+  BC5_RG: 8,
+  BC6H_RGB: 9,
+  BC7_RGB: 10,
+  BC7_RGBA: 11
 }
 
 const SparkFormatName = [
   /* 0  */ "astc-4x4-rgb",
   /* 1  */ "astc-4x4-rgba",
-  /* 2  */ null,
-  /* 3  */ null,
-  /* 4  */ "eac-r",
-  /* 5  */ "eac-rg",
-  /* 6  */ "etc2-rgb",
-  /* 7  */ null,
-  /* 8  */ null,
-  /* 9  */ "bc1-rgb",
-  /* 10 */ null,
-  /* 11 */ null,
-  /* 12 */ null,
-  /* 13 */ "bc4-r",
-  /* 14 */ "bc5-rg",
-  /* 15 */ null,
-  /* 16 */ "bc7-rgb",
-  /* 17 */ "bc7-rgba"
+  /* 2  */ "astc-4x4-hdr-rgb",
+  /* 3  */ "eac-r",
+  /* 4  */ "eac-rg",
+  /* 5  */ "etc2-rgb",
+  /* 6  */ "bc1-rgb",
+  /* 7  */ "bc4-r",
+  /* 8  */ "bc5-rg",
+  /* 9  */ "bc6h-rgb",
+  /* 10 */ "bc7-rgb",
+  /* 11 */ "bc7-rgba"
 ]
 
 const SparkShaderFiles = [
   /* 0  */ "spark_astc_rgb.glsl",
   /* 1  */ "spark_astc_rgba.glsl",
-  /* 2  */ null,
-  /* 3  */ null,
-  /* 4  */ "spark_eac_r.glsl",
-  /* 5  */ "spark_eac_rg.glsl",
-  /* 6  */ "spark_etc2_rgb.glsl",
-  /* 7  */ null,
-  /* 8  */ null,
-  /* 9  */ "spark_bc1_rgb.glsl",
-  /* 10 */ null,
-  /* 11 */ null,
-  /* 12 */ null,
-  /* 13 */ "spark_bc4_r.glsl",
-  /* 14 */ "spark_bc5_rg.glsl",
-  /* 15 */ null,
-  /* 16 */ "spark_bc7_rgb.glsl",
-  /* 17 */ "spark_bc7_rgba.glsl"
+  /* 2  */ "spark_astc_hdr_rgb.glsl",
+  /* 3  */ "spark_eac_r.glsl",
+  /* 4  */ "spark_eac_rg.glsl",
+  /* 5  */ "spark_etc2_rgb.glsl",
+  /* 6  */ "spark_bc1_rgb.glsl",
+  /* 7  */ "spark_bc4_r.glsl",
+  /* 8  */ "spark_bc5_rg.glsl",
+  /* 9  */ "spark_bc6h_rgb.glsl",
+  /* 10 */ "spark_bc7_rgb.glsl",
+  /* 11 */ "spark_bc7_rgba.glsl"
 ]
 
 // prettier-ignore
 const SparkBlockSize = [
   /* 0  */ 16,
   /* 1  */ 16,
-  /* 2  */ 0,
-  /* 3  */ 0,
-  /* 4  */ 8,
-  /* 5  */ 16,
+  /* 2  */ 16,
+  /* 3  */ 8,
+  /* 4  */ 16,
+  /* 5  */ 8,
   /* 6  */ 8,
-  /* 7  */ 0,
-  /* 8  */ 0,
-  /* 9  */ 8,
-  /* 10 */ 0,
-  /* 11 */ 0,
-  /* 12 */ 0,
-  /* 13 */ 8,
-  /* 14 */ 16,
-  /* 15 */ 0,
-  /* 16 */ 16,
-  /* 17 */ 16
+  /* 7  */ 8,
+  /* 8  */ 16,
+  /* 9  */ 16,
+  /* 10 */ 16,
+  /* 11 */ 16
 ]
+
+function isFormatHDR(format) {
+  return format == SparkFormat.BC6H_RGB || format == SparkFormat.ASTC_4x4_HDR_RGB
+}
 
 function isFormatAlpha(format) {
   return format == SparkFormat.ASTC_4x4_RGBA || format == SparkFormat.BC7_RGBA
@@ -94,27 +82,22 @@ const ColorMode = {
 const SparkFormatIsRGB = [
   /* 0  */ true, // ASTC_4x4_RGB
   /* 1  */ true, // ASTC_4x4_RGBA
-  /* 2  */ null,
-  /* 3  */ null,
-  /* 4  */ false, // EAC_R
-  /* 5  */ false, // EAC_RG
-  /* 6  */ true, // ETC2_RGB
-  /* 7  */ null,
-  /* 8  */ null,
-  /* 9  */ true, // BC1_RGB
-  /* 10 */ null,
-  /* 11 */ null,
-  /* 12 */ null,
-  /* 13 */ false, // BC4_R
-  /* 14 */ false, // BC5_RG
-  /* 15 */ null,
-  /* 16 */ true, // BC7_RGB
-  /* 17 */ true // BC7_RGBA
+  /* 2  */ false, // ASTC_4x4_HDR_RGB (HDR, no sRGB)
+  /* 3  */ false, // EAC_R
+  /* 4  */ false, // EAC_RG
+  /* 5  */ true, // ETC2_RGB
+  /* 6  */ true, // BC1_RGB
+  /* 7  */ false, // BC4_R
+  /* 8  */ false, // BC5_RG
+  /* 9  */ false, // BC6H_RGB (HDR, no sRGB)
+  /* 10 */ true, // BC7_RGB
+  /* 11 */ true // BC7_RGBA
 ]
 
 // GL format constants
 const GL_COMPRESSED_RGBA_ASTC_4x4_KHR = 0x93b0
 const GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR = 0x93d0
+const GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT = 0x8e8f
 const GL_COMPRESSED_RGBA_BPTC_UNORM = 0x8e8c
 const GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM = 0x8e8d
 const GL_COMPRESSED_RGB_S3TC_DXT1_EXT = 0x83f0
@@ -133,43 +116,32 @@ const GL_RGBA16UI = 0x8d76
 const SparkGLFormats = [
   /* 0  */ [GL_COMPRESSED_RGBA_ASTC_4x4_KHR, GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR],
   /* 1  */ [GL_COMPRESSED_RGBA_ASTC_4x4_KHR, GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR],
-  /* 2  */ null,
-  /* 3  */ null,
-  /* 4  */ [GL_COMPRESSED_R11_EAC, GL_COMPRESSED_R11_EAC],
-  /* 5  */ [GL_COMPRESSED_RG11_EAC, GL_COMPRESSED_RG11_EAC],
-  /* 6  */ [GL_COMPRESSED_RGB8_ETC2, GL_COMPRESSED_SRGB8_ETC2],
-  /* 7  */ null,
-  /* 8  */ null,
-  /* 9  */ [GL_COMPRESSED_RGB_S3TC_DXT1_EXT, GL_COMPRESSED_SRGB_S3TC_DXT1_EXT],
-  /* 10 */ null,
-  /* 11 */ null,
-  /* 12 */ null,
-  /* 13 */ [GL_COMPRESSED_RED_RGTC1, GL_COMPRESSED_RED_RGTC1],
-  /* 14 */ [GL_COMPRESSED_RG_RGTC2, GL_COMPRESSED_RG_RGTC2],
-  /* 15 */ null,
-  /* 16 */ [GL_COMPRESSED_RGBA_BPTC_UNORM, GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM],
-  /* 17 */ [GL_COMPRESSED_RGBA_BPTC_UNORM, GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM]
+  // There is no separate GL format for ASTC HDR, the same format holds LDR and HDR blocks.
+  /* 2  */ [GL_COMPRESSED_RGBA_ASTC_4x4_KHR, GL_COMPRESSED_RGBA_ASTC_4x4_KHR],
+  /* 3  */ [GL_COMPRESSED_R11_EAC, GL_COMPRESSED_R11_EAC],
+  /* 4  */ [GL_COMPRESSED_RG11_EAC, GL_COMPRESSED_RG11_EAC],
+  /* 5  */ [GL_COMPRESSED_RGB8_ETC2, GL_COMPRESSED_SRGB8_ETC2],
+  /* 6  */ [GL_COMPRESSED_RGB_S3TC_DXT1_EXT, GL_COMPRESSED_SRGB_S3TC_DXT1_EXT],
+  /* 7  */ [GL_COMPRESSED_RED_RGTC1, GL_COMPRESSED_RED_RGTC1],
+  /* 8  */ [GL_COMPRESSED_RG_RGTC2, GL_COMPRESSED_RG_RGTC2],
+  /* 9  */ [GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT, GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT],
+  /* 10 */ [GL_COMPRESSED_RGBA_BPTC_UNORM, GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM],
+  /* 11 */ [GL_COMPRESSED_RGBA_BPTC_UNORM, GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM]
 ]
 
 const SparkGLUintFormats = [
   /* 0  */ GL_RGBA32UI,
   /* 1  */ GL_RGBA32UI,
-  /* 2  */ null,
-  /* 3  */ null,
-  /* 4  */ GL_RGBA16UI,
-  /* 5  */ GL_RGBA32UI,
+  /* 2  */ GL_RGBA32UI,
+  /* 3  */ GL_RGBA16UI,
+  /* 4  */ GL_RGBA32UI,
+  /* 5  */ GL_RGBA16UI,
   /* 6  */ GL_RGBA16UI,
-  /* 7  */ null,
-  /* 8  */ null,
-  /* 9  */ GL_RGBA16UI,
-  /* 10 */ null,
-  /* 11 */ null,
-  /* 12 */ null,
-  /* 13 */ GL_RGBA16UI,
-  /* 14 */ GL_RGBA32UI,
-  /* 15 */ null,
-  /* 16 */ GL_RGBA32UI,
-  /* 17 */ GL_RGBA32UI
+  /* 7  */ GL_RGBA16UI,
+  /* 8  */ GL_RGBA32UI,
+  /* 9  */ GL_RGBA32UI,
+  /* 10 */ GL_RGBA32UI,
+  /* 11 */ GL_RGBA32UI
 ]
 
 const SparkFormatMap = Object.freeze({
@@ -183,8 +155,12 @@ const SparkFormatMap = Object.freeze({
   "bc5-rg": SparkFormat.BC5_RG,
   "bc7-rgb": SparkFormat.BC7_RGB,
   "bc7-rgba": SparkFormat.BC7_RGBA,
+  "bc6h-rgb": SparkFormat.BC6H_RGB,
+  "astc-4x4-hdr-rgb": SparkFormat.ASTC_4x4_HDR_RGB,
   "astc-rgb": SparkFormat.ASTC_4x4_RGB,
-  "astc-rgba": SparkFormat.ASTC_4x4_RGBA
+  "astc-rgba": SparkFormat.ASTC_4x4_RGBA,
+  bc6h: SparkFormat.BC6H_RGB,
+  "astc-hdr-rgb": SparkFormat.ASTC_4x4_HDR_RGB
 })
 
 function detectWebGLFormats(gl, verbose = false) {
@@ -203,11 +179,15 @@ function detectWebGLFormats(gl, verbose = false) {
     console.log("")
   }
 
+  // The HDR formats need a source texture and mipmaps in a float format, which have to be renderable.
+  const floatRenderable = !!(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"))
+
   // Check for BC (desktop) formats
   const bcExt = gl.getExtension("EXT_texture_compression_bptc") || gl.getExtension("WEBGL_texture_compression_bptc")
   if (bcExt) {
     supportedFormats.add(SparkFormat.BC7_RGB)
     supportedFormats.add(SparkFormat.BC7_RGBA)
+    if (floatRenderable) supportedFormats.add(SparkFormat.BC6H_RGB)
   }
 
   const s3tcExt = gl.getExtension("WEBGL_compressed_texture_s3tc")
@@ -235,6 +215,10 @@ function detectWebGLFormats(gl, verbose = false) {
   if (astcExt) {
     supportedFormats.add(SparkFormat.ASTC_4x4_RGB)
     supportedFormats.add(SparkFormat.ASTC_4x4_RGBA)
+    // Unlike WebGPU, WebGL reports whether the HDR profile is supported.
+    if (floatRenderable && astcExt.getSupportedProfiles?.().includes("hdr")) {
+      supportedFormats.add(SparkFormat.ASTC_4x4_HDR_RGB)
+    }
   }
 
   if (verbose) {
@@ -252,7 +236,8 @@ function detectWebGLFormats(gl, verbose = false) {
   return supportedFormats
 }
 
-async function loadShaderSource(shaderFile) {
+// The HDR shaders read float textures, so their samplers need full precision. The default for sampler2D is lowp.
+async function loadShaderSource(shaderFile, highpSamplers = false) {
   const loader = glslShaders[shaderFile]
   if (!loader) {
     throw new Error(`Shader not found: ${shaderFile}`)
@@ -263,7 +248,7 @@ async function loadShaderSource(shaderFile) {
   const prefix = `#version 300 es
 precision highp float;
 precision highp int;
-`
+${highpSamplers ? "precision highp sampler2D;\n" : ""}`
   shaderCode = prefix + shaderCode
 
   return shaderCode
@@ -312,6 +297,7 @@ export class SparkGL {
   #supportedFormats
   #programs = []
   #mipmapProgram = null // Promise of { program, uniforms }, see #loadMipmapProgram.
+  #hdrMipmapProgram = null // The same for float textures.
   #disposed = false
   #verbose = false
   #validateShaders = false
@@ -334,6 +320,7 @@ export class SparkGL {
   #cachedSrcWidth = 0
   #cachedSrcHeight = 0
   #cachedSrcMipLevelCount = 0
+  #cachedSrcHdr = false // The cached source texture is RGBA16F instead of RGBA8
 
   constructor(gl, options = {}) {
     if (!gl) {
@@ -375,15 +362,16 @@ export class SparkGL {
       }
     }
 
-    const mipmapProgram = this.#mipmapProgram
-    this.#mipmapProgram = null
-    if (mipmapProgram) {
+    for (const mipmapProgram of [this.#mipmapProgram, this.#hdrMipmapProgram]) {
+      if (!mipmapProgram) continue
       try {
         gl.deleteProgram((await mipmapProgram).program)
       } catch {
         // Nothing to delete.
       }
     }
+    this.#mipmapProgram = null
+    this.#hdrMipmapProgram = null
 
     if (this.#fullscreenVertexShader) {
       gl.deleteShader(this.#fullscreenVertexShader)
@@ -434,6 +422,11 @@ export class SparkGL {
     this.#loadMipmapProgram().catch(err => {
       console.error("Failed to preload the mipmap program:", err)
     })
+    if ([...formatsToLoad].some(format => format !== undefined && isFormatHDR(format))) {
+      this.#loadMipmapProgram(true).catch(err => {
+        console.error("Failed to preload the HDR mipmap program:", err)
+      })
+    }
 
     // Kick off parallel compilation
     for (const format of formatsToLoad) {
@@ -467,6 +460,7 @@ export class SparkGL {
    * @param {string|number} [options.format="rgb"]
    * @param {boolean} [options.preferLowQuality=false]
    * @param {boolean} [options.srgb=false]
+   * @param {boolean} [options.hdr=false] Select an HDR format (BC6H or ASTC HDR) instead of an LDR one.
    * @returns {{format: number, sparkFormat: string, srgb: boolean, blockSize: number}}
    *          The WebGL internal format, the Spark format name, whether it is sRGB, and the bytes per 4x4 block.
    */
@@ -474,9 +468,9 @@ export class SparkGL {
     const formatOption = options.format ?? "rgb"
     let format
     if (typeof formatOption === "string") {
-      format = this.#getPreferredFormat(formatOption, options.preferLowQuality)
+      format = this.#getPreferredFormat(formatOption, options.preferLowQuality, !!options.hdr)
       if (format === undefined) {
-        throw new Error(`Unsupported format: ${formatOption}`)
+        throw new Error(options.hdr || formatOption == "hdr" ? `Unsupported HDR format: ${formatOption}` : `Unsupported format: ${formatOption}`)
       }
     } else {
       format = formatOption
@@ -532,6 +526,7 @@ export class SparkGL {
       this.#cachedSrcWidth = 0
       this.#cachedSrcHeight = 0
       this.#cachedSrcMipLevelCount = 0
+      this.#cachedSrcHdr = false
     }
   }
 
@@ -539,11 +534,25 @@ export class SparkGL {
     return this.#supportedFormats.has(format)
   }
 
-  #getPreferredFormat(format, preferLowQuality = false) {
+  #getPreferredFormat(format, preferLowQuality = false, hdr = false) {
+    // The "hdr" format name implies hdr.
+    if (format == "hdr") hdr = true
+
     // First check if the format is an explicit format.
     const explicitFormat = SparkFormatMap[format]
     if (explicitFormat != undefined && this.#isFormatSupported(explicitFormat)) {
       return explicitFormat
+    }
+
+    // HDR formats only support RGB. Generic names like "rgb" or "astc" resolve to them when hdr is set.
+    if (hdr) {
+      const hdrOrder = ["bc6h-rgb", "astc-4x4-hdr-rgb"]
+      for (const key of hdrOrder) {
+        if ((format == "rgb" || format == "hdr" || key.includes(format)) && this.#isFormatSupported(SparkFormatMap[key])) {
+          return SparkFormatMap[key]
+        }
+      }
+      return undefined
     }
 
     // Otherwise, try to match it based on the preferenceOrder. Formats are sorted by number of channel and quality.
@@ -577,7 +586,7 @@ export class SparkGL {
         this.#fullscreenVertexShader = createShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SOURCE, this.#validateShaders)
       }
 
-      const fragmentShaderSource = await loadShaderSource(shaderFile)
+      const fragmentShaderSource = await loadShaderSource(shaderFile, isFormatHDR(format))
 
       // dispose() may have run while the source was loading; the vertex shader is gone.
       if (this.#disposed) {
@@ -598,9 +607,9 @@ export class SparkGL {
   }
 
   // The program that generates the mip levels of the source texture.
-  #loadMipmapProgram() {
-    if (this.#mipmapProgram) {
-      return this.#mipmapProgram
+  #loadMipmapProgram(hdr = false) {
+    if (hdr ? this.#hdrMipmapProgram : this.#mipmapProgram) {
+      return hdr ? this.#hdrMipmapProgram : this.#mipmapProgram
     }
 
     const programPromise = (async () => {
@@ -610,7 +619,7 @@ export class SparkGL {
         this.#fullscreenVertexShader = createShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SOURCE, this.#validateShaders)
       }
 
-      const fragmentShaderSource = await loadShaderSource("mipmap.glsl")
+      const fragmentShaderSource = await loadShaderSource("mipmap.glsl", hdr)
 
       // dispose() may have run while the source was loading; the vertex shader is gone.
       if (this.#disposed) {
@@ -633,14 +642,15 @@ export class SparkGL {
       }
     })()
 
-    this.#mipmapProgram = programPromise
+    if (hdr) this.#hdrMipmapProgram = programPromise
+    else this.#mipmapProgram = programPromise
     return programPromise
   }
 
-  // Generate the mip levels 1 to mipmapCount - 1 of an RGBA8 texture from level 0, one level at a time.
+  // Generate the mip levels 1 to mipmapCount - 1 of an RGBA8 (or RGBA16F, for HDR) texture from level 0, one level at a time.
   // The filter decodes sRGB colors and works in linear space, which gl.generateMipmap does not.
   // The caller saves and restores the GL state. The framebuffer is bound and left bound.
-  #generateMipmaps(mipmapProgram, fbo, texture, width, height, mipmapCount, colorMode, mipmapFilter, wrapMode, mipsAlphaScale) {
+  #generateMipmaps(mipmapProgram, fbo, texture, width, height, mipmapCount, colorMode, mipmapFilter, wrapMode, mipsAlphaScale, hdr) {
     const gl = this.#gl
     const { program, uniforms } = mipmapProgram
 
@@ -648,7 +658,8 @@ export class SparkGL {
     // The sharp filter also assumes that the levels are half the size of the previous ones, so non power of
     // two images use the box filter, which weights each texel by the area of the footprint that it covers.
     const isPowerOfTwo = n => (n & (n - 1)) === 0
-    const useSharp = mipmapFilter !== "box" && (colorMode & ColorMode.Alpha) == 0 && isPowerOfTwo(width) && isPowerOfTwo(height)
+    // HDR data always uses the box filter: the negative lobes of the sharp filter can cause problems with HDR values.
+    const useSharp = !hdr && mipmapFilter !== "box" && (colorMode & ColorMode.Alpha) == 0 && isPowerOfTwo(width) && isPowerOfTwo(height)
 
     const hasAlphaScale = mipsAlphaScale != undefined && mipsAlphaScale.length > 0
 
@@ -745,9 +756,9 @@ export class SparkGL {
 
     let format
     if (typeof formatOption === "string") {
-      format = this.#getPreferredFormat(formatOption, options.preferLowQuality)
+      format = this.#getPreferredFormat(formatOption, options.preferLowQuality, !!options.hdr)
       if (format === undefined) {
-        throw new Error(`Unsupported format: ${formatOption}`)
+        throw new Error(options.hdr || formatOption == "hdr" ? `Unsupported HDR format: ${formatOption}` : `Unsupported format: ${formatOption}`)
       }
     } else {
       // Numeric format directly specified
@@ -763,6 +774,8 @@ export class SparkGL {
     this.#log(`Selected format: ${SparkFormatName[format]}`)
 
     const blockSize = SparkBlockSize[format]
+    // HDR formats use an RGBA16F source texture and mipmaps.
+    const hdr = isFormatHDR(format)
 
     // Determine if we should use sRGB format
     const srgb = (options.srgb || options.format?.endsWith("srgb")) && SparkFormatIsRGB[format]
@@ -776,7 +789,7 @@ export class SparkGL {
     let colorMode = ColorMode.Linear
     if (srgb) colorMode = ColorMode.sRGB
     if (isFormatAlpha(format)) colorMode |= ColorMode.Alpha
-    if (options.normal) colorMode = ColorMode.Normal
+    if (options.normal && !hdr) colorMode = ColorMode.Normal
 
     // Determine mipmap counts: mipmapCount is the number of levels of the output texture,
     // encodedMipmapCount the number of levels this call writes (see resolveMipmapCount).
@@ -784,7 +797,7 @@ export class SparkGL {
     const generateMipmaps = encodedMipmapCount > 1
 
     // The mipmap program has to be loaded before the GL state is saved, see below.
-    const mipmapProgram = generateMipmaps ? await this.#loadMipmapProgram() : null
+    const mipmapProgram = generateMipmaps ? await this.#loadMipmapProgram(hdr) : null
 
     // Resolve the output texture before touching any GL state, so that a rejected
     // outputTexture leaves the context untouched. The caller passes a previous
@@ -898,7 +911,8 @@ export class SparkGL {
         !this.#cachedSrcTexture ||
         this.#cachedSrcWidth !== width ||
         this.#cachedSrcHeight !== height ||
-        this.#cachedSrcMipLevelCount < encodedMipmapCount
+        this.#cachedSrcMipLevelCount < encodedMipmapCount ||
+        this.#cachedSrcHdr !== hdr
 
       if (!needsSrcRealloc) {
         srcTexture = this.#cachedSrcTexture
@@ -911,12 +925,13 @@ export class SparkGL {
         const allocMipLevelCount = Math.max(encodedMipmapCount, this.#cacheAllocateMipmaps ? fullMipmapCount(width, height) : 1)
         srcTexture = gl.createTexture()
         gl.bindTexture(gl.TEXTURE_2D, srcTexture)
-        gl.texStorage2D(gl.TEXTURE_2D, allocMipLevelCount, gl.RGBA8, width, height)
+        gl.texStorage2D(gl.TEXTURE_2D, allocMipLevelCount, hdr ? gl.RGBA16F : gl.RGBA8, width, height)
         if (cacheTempResources) {
           this.#cachedSrcTexture = srcTexture
           this.#cachedSrcWidth = width
           this.#cachedSrcHeight = height
           this.#cachedSrcMipLevelCount = allocMipLevelCount
+          this.#cachedSrcHdr = hdr
         }
       }
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
@@ -928,7 +943,7 @@ export class SparkGL {
         this.#blitTexture(inputTexture.texture, srcTexture, width, height, Boolean(options.flipY))
       } else {
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, Boolean(options.flipY))
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, image)
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, hdr ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, image)
       }
     }
 
@@ -957,7 +972,8 @@ export class SparkGL {
         colorMode,
         options.mipmapFilter,
         wrapMode,
-        options.mipsAlphaScale
+        options.mipsAlphaScale,
+        hdr
       )
       this.#log(`Generated ${encodedMipmapCount} mipmap levels`)
     }
