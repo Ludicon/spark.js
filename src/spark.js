@@ -763,12 +763,14 @@ class Spark {
       // same size as the image: the mipmap and encoder shaders size themselves from the texture
       // (edge blocks and mip filters fetch past the image extent), so a larger texture would
       // bleed the previous image into the result. See https://github.com/Ludicon/spark.js/issues/42.
+      // It also needs every usage of this encode. Extra usages are fine.
       const needsRealloc =
         !this.#cacheTempResources ||
         !this.#cachedInputTexture ||
         this.#cachedInputTexture.width !== width ||
         this.#cachedInputTexture.height !== height ||
         this.#cachedInputTexture.format != inputFormat ||
+        (this.#cachedInputTexture.usage & inputUsage) !== inputUsage ||
         this.#cachedInputTexture.mipLevelCount < encodedMipmapCount
 
       if (this.#cacheTempResources && this.#cachedInputTexture && !needsRealloc) {
