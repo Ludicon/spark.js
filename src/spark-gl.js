@@ -1,20 +1,16 @@
 // WebGL implementation of spark.js texture compression API
 import glslShaders from "./shaders/glsl-shaders.js"
 import { showDefaultAttribution } from "./attribution.js"
-import { assert, loadImage, loadImageFromBlob, parseCacheTempResources, resolveOutputTexture, resolveMipmapCount, fullMipmapCount } from "./utils.js"
-
-const SparkFormat = {
-  ASTC_4x4_RGB: 0,
-  ASTC_4x4_RGBA: 1,
-  EAC_R: 4,
-  EAC_RG: 5,
-  ETC2_RGB: 6,
-  BC1_RGB: 9,
-  BC4_R: 13,
-  BC5_RG: 14,
-  BC7_RGB: 16,
-  BC7_RGBA: 17
-}
+import {
+  assert,
+  loadImage,
+  loadImageFromBlob,
+  parseCacheTempResources,
+  resolveOutputTexture,
+  resolveMipmapCount,
+  fullMipmapCount,
+  SparkFormat
+} from "./utils.js"
 
 const SparkFormatName = [
   /* 0  */ "astc-4x4-rgb",

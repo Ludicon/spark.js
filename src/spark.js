@@ -8,30 +8,10 @@ import {
   parseCacheTempResources,
   resolveOutputTexture,
   resolveMipmapCount,
-  fullMipmapCount
+  fullMipmapCount,
+  SparkFormat
 } from "./utils.js"
 import { showDefaultAttribution } from "./attribution.js"
-
-const SparkFormat = {
-  ASTC_4x4_RGB: 0,
-  ASTC_4x4_RGBA: 1,
-  // ASTC_4x4_RGBM: 2,
-  // ASTC_6x6_RGB: 3,
-  EAC_R: 4,
-  EAC_RG: 5,
-  ETC2_RGB: 6,
-  // ETC2_RGBA: 7,
-  // ETC2_RGBM: 8,
-  BC1_RGB: 9,
-  // BC3_RGBA: 10,
-  // BC3_YCoCg: 11,
-  // BC3_RGBM: 12,
-  BC4_R: 13,
-  BC5_RG: 14,
-  // BC6H_RGB: 15,
-  BC7_RGB: 16,
-  BC7_RGBA: 17
-}
 
 const SparkFormatName = [
   /* 0  */ "astc-4x4-rgb", // ASTC_4x4_RGB
