@@ -21,6 +21,14 @@
   <body>
     <div id="info">Loading...</div>
     <div id="controls" hidden>
+      <div><label for="format">Format</label>
+        <select id="format">
+          <option value="hdr">Compressed (auto)</option>
+          <option value="bc6h-rgb">BC6H</option>
+          <option value="astc-4x4-hdr-rgb">ASTC 4x4 HDR</option>
+          <option value="rgb9e5">RGB9E5 (uncompressed)</option>
+          <option value="rgba16f">RGBA16F (uncompressed)</option>
+        </select></div>
       <div><label for="toneMapping">Tone mapping</label>
         <select id="toneMapping">
           <option value="none">None</option>
@@ -54,7 +62,14 @@
 
       const ENVMAP = "./assets/venice_sunset.jpg"
       const FACE_SIZE = 1024
-      const ENCODE_OPTIONS = { format: "hdr" }
+      // The compressed formats depend on the device, the uncompressed ones are always available.
+      const ENCODE_OPTIONS = {
+        "hdr": { format: "hdr" },
+        "bc6h-rgb": { format: "bc6h-rgb" },
+        "astc-4x4-hdr-rgb": { format: "astc-4x4-hdr-rgb" },
+        "rgb9e5": { format: "rgb9e5" },
+        "rgba16f": { format: "rgb", hdr: true, compress: false }
+      }
 
       const info = document.getElementById("info")
 
@@ -107,16 +122,12 @@
       }
 
       // Returns the compressed cube map as a GPUTexture.
-      async function bakeCubeMap(device, spark, latLong) {
+      async function bakeCubeMap(device, spark, latLong, options) {
         // Allocate the cube map in the format the encoder will select.
-        let resolved
-        try {
-          resolved = spark.resolveFormat(ENCODE_OPTIONS)
-        } catch (error) {
-          throw new Error("This device has no compressed HDR texture format (requires BC6H or ASTC HDR).", { cause: error })
-        }
-        const { format, sparkFormat, blockSize } = resolved
-        const mipmapCount = Math.log2(FACE_SIZE) - 1 // Down to 4x4.
+        const { format, sparkFormat, blockSize } = spark.resolveFormat(options)
+        // Compressed mips go down to 4x4, uncompressed ones to 1x1.
+        const compressed = options.compress !== false && options.format !== "rgb9e5"
+        const mipmapCount = Math.log2(FACE_SIZE) + (compressed ? -1 : 1)
 
         const texture = device.createTexture({
           size: [FACE_SIZE, FACE_SIZE, 6],
@@ -165,7 +176,7 @@
           // Box filtered mips: the sharpening of the default filter is not meant for cube maps,
           // whose faces are filtered one at a time.
           await spark.encodeTexture(target, {
-            ...ENCODE_OPTIONS,
+            ...options,
             mips: true,
             mipmapFilter: "box",
             outputTexture: texture,
@@ -212,25 +223,43 @@
         document.body.appendChild(renderer.domElement)
 
         // Compile the encoder in the background while the image loads.
-        const spark = await Spark.create(device, { cacheTempResources: true, preload: [ENCODE_OPTIONS.format] })
+        const spark = await Spark.create(device, { cacheTempResources: true, preload: ["hdr"] })
 
         const latLong = await loadTexture(device, ENVMAP)
 
-        const start = performance.now()
-        const cube = await bakeCubeMap(device, spark, latLong)
-        const bakeTime = performance.now() - start
+        // Bakes the cube map and wraps it in a three.js texture.
+        async function bakeEnvMap(options) {
+          const start = performance.now()
+          const cube = await bakeCubeMap(device, spark, latLong, options)
+          const bakeTime = performance.now() - start
 
-        latLong.destroy()
-        spark.dispose()
+          // ExternalTexture creates a 2D texture, so to wrap a cube map we mark a CubeTexture as
+          // external instead.
+          const envMap = new THREE.CubeTexture()
+          envMap.isExternalTexture = true
+          envMap.sourceTexture = cube.texture
+          // The cube map is not managed by three.js, destroy it when the texture is disposed.
+          envMap.addEventListener("dispose", () => cube.texture.destroy())
+          envMap.colorSpace = THREE.LinearSRGBColorSpace
+          return { envMap, cube, bakeTime }
+        }
 
-        // ExternalTexture creates a 2D texture, so to wrap a cube map we mark a CubeTexture as
-        // external instead.
-        const envMap = new THREE.CubeTexture()
-        envMap.isExternalTexture = true
-        envMap.sourceTexture = cube.texture
-        // The cube map is not managed by three.js, destroy it when the texture is disposed.
-        envMap.addEventListener("dispose", () => cube.texture.destroy())
-        envMap.colorSpace = THREE.LinearSRGBColorSpace
+        // Offer the formats that the device supports. Without a compressed HDR format, use RGB9E5.
+        const formatSelect = document.getElementById("format")
+        for (const option of formatSelect.options) {
+          try {
+            spark.resolveFormat(ENCODE_OPTIONS[option.value])
+          } catch {
+            option.disabled = true
+            option.textContent += " - not supported"
+          }
+        }
+        const requested = new URLSearchParams(location.search).get("format")
+        const isSupported = value => [...formatSelect.options].some(option => option.value === value && !option.disabled)
+        formatSelect.value = [requested, "hdr", "rgb9e5"].find(isSupported)
+
+        let baked = await bakeEnvMap(ENCODE_OPTIONS[formatSelect.value])
+        let envMap = baked.envMap
 
         const scene = new THREE.Scene()
         scene.background = envMap
@@ -342,14 +371,38 @@
         }
 
         const megabytes = bytes => `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-        info.textContent =
-          `${cube.sparkFormat} cube map, ${FACE_SIZE}x${FACE_SIZE} faces with mips\n` +
-          `Memory: ${megabytes(cube.compressedBytes)} (${megabytes(cube.uncompressedBytes)} as RGBA16F)\n` +
-          `Bake time: ${bakeTime.toFixed(0)} ms\n` +
-          (hdrOutput
-            ? `HDR output (rgba16float canvas)${matchMedia("(dynamic-range: high)").matches ? "" : ", but this display is not HDR"}\n`
-            : `SDR output, add ?hdr to the URL for HDR output\n`) +
-          `Drag to orbit, scroll to zoom`
+        function updateInfo() {
+          const { cube, bakeTime } = baked
+          info.textContent =
+            `${cube.sparkFormat} cube map, ${FACE_SIZE}x${FACE_SIZE} faces with mips\n` +
+            `Memory: ${megabytes(cube.compressedBytes)} (${megabytes(cube.uncompressedBytes)} as RGBA16F)\n` +
+            `Bake time: ${bakeTime.toFixed(0)} ms\n` +
+            (hdrOutput
+              ? `HDR output (rgba16float canvas)${matchMedia("(dynamic-range: high)").matches ? "" : ", but this display is not HDR"}\n`
+              : `SDR output, add ?hdr to the URL for HDR output\n`) +
+            `Drag to orbit, scroll to zoom`
+        }
+        updateInfo()
+
+        // Re-bake in place, so that the formats can be compared from the same point of view.
+        formatSelect.addEventListener("change", async () => {
+          formatSelect.disabled = true
+          try {
+            const previous = envMap
+            baked = await bakeEnvMap(ENCODE_OPTIONS[formatSelect.value])
+            envMap = baked.envMap
+            scene.background = envMap
+            sphere.material.envMap = envMap
+            sphere.material.needsUpdate = true
+            previous.dispose()
+            updateInfo()
+          } catch (error) {
+            console.error(error)
+            info.textContent = `Failed to encode: ${error.message}`
+          } finally {
+            formatSelect.disabled = false
+          }
+        })
 
         renderer.setAnimationLoop(() => {
           controls.update()
@@ -357,10 +410,12 @@
           renderer.render(scene, camera)
         })
 
-      // Releases everything. The capture script (see DEVELOPMENT.md) calls this to check that no textures are leaked.
+        // Releases everything. The capture script (see DEVELOPMENT.md) calls this to check that no textures are leaked.
         window.sparkTeardown = () => {
           renderer.setAnimationLoop(null)
           envMap.dispose()
+          latLong.destroy()
+          spark.dispose()
           meterTarget.dispose()
           sphere.geometry.dispose()
           sphere.material.dispose()
