@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `showAttribution()` displays the "Powered by spark.js" link that the EULA asks for.
 - `SparkExternalTexture`, in `@ludicon/spark.js/three`, wraps the result of `encodeTexture` for three.js and destroys the GPU texture when it is disposed. Clones share the GPU texture, which is destroyed with the last one. three.js does not manage the resources behind a `THREE.ExternalTexture`.
 - The result of `SparkGL.encodeTexture` has a `destroy()` method that deletes the WebGL texture.
 - The three.js glTF plugin encodes textures with the wrap mode of their glTF sampler, so that the mipmaps of tiling textures are seamless.
@@ -20,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `Spark.create` and `SparkGL.create` display the "Powered by spark.js" link in the page by default. Pass `attribution: false` to turn it off.
 - **Breaking:** the `"magic"` mipmap filter is now called `"sharp"`. Values other than `"box"` still select the sharp filter at runtime, but the TypeScript types only accept `"box" | "sharp"`. (#60)
 - `SparkGL` now defaults to `wrap: "clamp"` for the texture that it creates, instead of `"repeat"`, so that the default matches the mipmap filter and `Spark`. Pass `wrap: "repeat"` to keep the old behavior.
 - The `"box"` mipmap filter is now a polyphase box filter that handles non multiple of two sizes correctly. The `"sharp"` filter assumes that each level is half the size of the previous one, so non power of two images use `"box"` instead. Both backends behave the same. (#59)

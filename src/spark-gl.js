@@ -1,5 +1,6 @@
 // WebGL implementation of spark.js texture compression API
 import glslShaders from "./shaders/glsl-shaders.js"
+import { showDefaultAttribution } from "./attribution.js"
 import { assert, loadImage, loadImageFromBlob, parseCacheTempResources, resolveOutputTexture, resolveMipmapCount, fullMipmapCount } from "./utils.js"
 
 const SparkFormat = {
@@ -396,12 +397,15 @@ export class SparkGL {
    * @param {WebGL2RenderingContext} gl - WebGL2 context.
    * @param {Object} options - Encoder options.
    * @param {boolean|string[]} options.preload - Whether to preload all encoder pipelines, or an array of format names to preload (false by default).
+   * @param {boolean} options.attribution - Whether to display the "Powered by spark.js" link in the page (true by default).
    * @param {boolean} options.verbose - Whether to enable verbose logging (false by default).
    * @param {boolean} options.cacheTempResources - Whether to cache temporary resources for reuse across encodeTexture calls (false by default).
    * @returns {SparkGL} A new SparkGL instance.
    */
   static create(gl, options = {}) {
-    return new SparkGL(gl, options)
+    const instance = new SparkGL(gl, options)
+    if (options.attribution !== false) showDefaultAttribution()
+    return instance
   }
 
   #log(...args) {

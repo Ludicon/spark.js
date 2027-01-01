@@ -10,6 +10,7 @@ import {
   resolveMipmapCount,
   fullMipmapCount
 } from "./utils.js"
+import { showDefaultAttribution } from "./attribution.js"
 
 const SparkFormat = {
   ASTC_4x4_RGB: 0,
@@ -305,6 +306,7 @@ class Spark {
    * @param {GPUDevice} device - WebGPU device.
    * @param {Object} options - Encoder options.
    * @param {boolean} options.preload - Whether to preload all encoder pipelines (false by default).
+   * @param {boolean} options.attribution - Whether to display the "Powered by spark.js" link in the page (true by default).
    * @param {boolean|{minSize?: number, allocateMipmaps?: boolean}} options.cacheTempResources - Whether to cache temporary resources for reuse across encodeTexture calls (false by default). An object enables caching and hints how cached resources are allocated.
    * @param {boolean} options.verbose - Whether to enable verbose logging (false by default).
    * @returns {Promise<void>} Resolves when initialization is complete.
@@ -318,6 +320,7 @@ class Spark {
       options.verbose ?? false,
       options.cacheTempResources ?? false
     )
+    if (options.attribution !== false) showDefaultAttribution()
     return instance
   }
 

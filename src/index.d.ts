@@ -30,6 +30,13 @@ export interface SparkCacheOptions {
 
 export interface SparkCreateOptions {
   /**
+   * Display the "Powered by spark.js" link that the EULA asks for in a corner of the page. Set it to
+   * false if you display the attribution somewhere else, or your license waives it.
+   * @default true
+   */
+  attribution?: boolean
+
+  /**
    * Whether to preload all encoder pipelines or an array of format names to preload.
    * Pipelines that are not preloaded are compiled on-demand when first used.
    * @default false
@@ -303,6 +310,13 @@ export class Spark {
  */
 export interface SparkGLCreateOptions {
   /**
+   * Display the "Powered by spark.js" link that the EULA asks for in a corner of the page. Set it to
+   * false if you display the attribution somewhere else, or your license waives it.
+   * @default true
+   */
+  attribution?: boolean
+
+  /**
    * Whether to preload shader programs. Can be:
    * - false: Load shaders on-demand
    * - true: Preload all supported formats
@@ -489,3 +503,13 @@ export interface SparkResolvedFormat {
   /** Bytes per 4x4 block. */
   blockSize: number
 }
+
+/**
+ * Display a "Powered by spark.js" link in a corner of the page, or of a container. In small windows
+ * only the ⚡️ is shown. Calling it again for the same container returns the existing badge.
+ * A container other than the body has to be positioned.
+ */
+export function showAttribution(options?: {
+  container?: HTMLElement
+  corner?: "top-left" | "top-right" | "bottom-left" | "bottom-right"
+}): { element: HTMLAnchorElement; remove(): void }

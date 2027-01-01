@@ -182,6 +182,8 @@ async function capture(browser, helper, baseUrl, example) {
     await page.waitForLoadState("networkidle", { timeout: LOAD_TIMEOUT }).catch(() => {})
     await page.waitForTimeout(example.delay)
 
+    // Leave the attribution link out of the thumbnails.
+    await page.evaluate(() => document.querySelectorAll('a[href="https://ludicon.com/sparkjs/"]').forEach(link => link.remove()))
     const png = await page.screenshot({ type: "png" })
     const { webp, deviation } = await makeThumbnail(helper, png)
     thumbnail = webp
