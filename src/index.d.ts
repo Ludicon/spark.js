@@ -87,6 +87,15 @@ export interface SparkEncodeOptions {
   preferLowQuality?: boolean
 
   /**
+   * Set to false to skip the Spark codecs and produce an uncompressed R8, RG8 or RGBA8 texture,
+   * according to the channels of `format`. The image is not resized, and generated mip chains go
+   * down to 1x1. With `hdr` the texture is RGBA16F, or RGB9_E5 with `preferLowQuality` and "rgb".
+   * The "rgb9e5" format implies both `compress: false` and `hdr`.
+   * @default true
+   */
+  compress?: boolean
+
+  /**
    * Whether to generate mipmaps.
    * @default false
    */
@@ -498,6 +507,7 @@ export class SparkGL {
 export default Spark
 
 export interface SparkResolveFormatOptions {
+  compress?: boolean
   format?: string
   preferLowQuality?: boolean
   srgb?: boolean

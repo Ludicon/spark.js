@@ -9,7 +9,10 @@ import {
   resolveOutputTexture,
   resolveMipmapCount,
   fullMipmapCount,
-  SparkFormat
+  resolveChannelCount,
+  SparkFormat,
+  isUncompressedRequest,
+  resolveUncompressedHDR
 } from "./utils.js"
 
 const SparkFormatName = [
@@ -139,6 +142,41 @@ const SparkGLUintFormats = [
   /* 11 */ GL_RGBA32UI
 ]
 
+// Output formats when `compress` is false. There is no three channel format, so rgb is stored as rgba.
+const GL_R8 = 0x8229
+const GL_RG8 = 0x822b
+const GL_RGBA8 = 0x8058
+const GL_SRGB8_ALPHA8 = 0x8c43
+const GL_RED = 0x1903
+const GL_RG = 0x8227
+const GL_RGBA = 0x1908
+const GL_RGB = 0x1907
+const GL_RGBA16F = 0x881a
+const GL_RGB9_E5 = 0x8c3d
+const GL_HALF_FLOAT = 0x140b
+const GL_UNSIGNED_BYTE = 0x1401
+const GL_UNSIGNED_INT_5_9_9_9_REV = 0x8c3e
+
+function uncompressedFormat(options, channels) {
+  const { hdr, packed } = resolveUncompressedHDR(options, channels)
+  const srgb = !hdr && channels >= 3 && Boolean(options.srgb || options.format?.endsWith?.("srgb"))
+  const format = (internalFormat, transferFormat, type, sparkFormat, texelSize) => ({
+    internalFormat,
+    transferFormat,
+    type,
+    sparkFormat,
+    texelSize,
+    hdr,
+    packed,
+    srgb
+  })
+  if (packed) return format(GL_RGB9_E5, GL_RGB, GL_UNSIGNED_INT_5_9_9_9_REV, "rgb9e5", 4)
+  if (hdr) return format(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, "rgba16f", 8)
+  if (channels === 1) return format(GL_R8, GL_RED, GL_UNSIGNED_BYTE, "r8", 1)
+  if (channels === 2) return format(GL_RG8, GL_RG, GL_UNSIGNED_BYTE, "rg8", 2)
+  return format(srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, "rgba8", 4)
+}
+
 const SparkFormatMap = Object.freeze({
   "astc-4x4-rgb": SparkFormat.ASTC_4x4_RGB,
   "astc-4x4-rgba": SparkFormat.ASTC_4x4_RGBA,
@@ -256,6 +294,22 @@ void main() {
 }
 `
 
+// Copies a level of an RGBA8 texture that holds sRGB values into an sRGB render target. The target
+// encodes what the shader writes, so the shader decodes. A blit cannot do this, and uploads from a
+// pixel buffer to SRGB8_ALPHA8 textures apply an extra encode in ANGLE's Metal backend.
+const SRGB_COPY_SHADER_SOURCE = `#version 300 es
+precision highp float;
+uniform sampler2D uSrc; // The level to copy is TEXTURE_BASE_LEVEL.
+uniform ivec2 uOffset; // Position of the destination rectangle.
+out vec4 fragColor;
+
+void main() {
+    vec4 c = texelFetch(uSrc, ivec2(gl_FragCoord.xy) - uOffset, 0);
+    vec3 linear = mix(pow((c.rgb + 0.055) * (1.0 / 1.055), vec3(2.4)), c.rgb * (1.0 / 12.92), lessThanEqual(c.rgb, vec3(0.04045)));
+    fragColor = vec4(linear, c.a);
+}
+`
+
 function createShader(gl, type, source, validate) {
   const shader = gl.createShader(type)
   gl.shaderSource(shader, source)
@@ -293,6 +347,8 @@ export class SparkGL {
   #programs = []
   #mipmapProgram = null // Promise of { program, uniforms }, see #loadMipmapProgram.
   #hdrMipmapProgram = null // The same for float textures.
+  #srgbCopyProgram = null
+  #packProgram = null
   #disposed = false
   #verbose = false
   #validateShaders = false
@@ -367,6 +423,16 @@ export class SparkGL {
     }
     this.#mipmapProgram = null
     this.#hdrMipmapProgram = null
+
+    if (this.#packProgram) {
+      gl.deleteProgram(this.#packProgram)
+      this.#packProgram = null
+    }
+
+    if (this.#srgbCopyProgram) {
+      gl.deleteProgram(this.#srgbCopyProgram.program)
+      this.#srgbCopyProgram = null
+    }
 
     if (this.#fullscreenVertexShader) {
       gl.deleteShader(this.#fullscreenVertexShader)
@@ -464,6 +530,11 @@ export class SparkGL {
    */
   resolveFormat(options = {}) {
     const formatOption = options.format ?? "rgb"
+    if (isUncompressedRequest(options)) {
+      const channels = this.#resolveUncompressedChannelCount(options)
+      const { internalFormat, sparkFormat, texelSize, srgb } = uncompressedFormat(options, channels)
+      return { format: internalFormat, sparkFormat, srgb, blockSize: 16 * texelSize }
+    }
     let format
     if (typeof formatOption === "string") {
       format = this.#getPreferredFormat(formatOption, options.preferLowQuality, !!options.hdr)
@@ -645,6 +716,84 @@ export class SparkGL {
     return programPromise
   }
 
+  async #loadPackProgram() {
+    if (!this.#packProgram) {
+      const source = await loadShaderSource("rgb9e5.glsl")
+      const gl = this.#gl
+      if (this.#disposed) {
+        throw new Error("SparkGL was disposed while encoding")
+      }
+      // A concurrent encode may have created it while the source was loading.
+      if (!this.#packProgram) {
+        if (!this.#fullscreenVertexShader) {
+          this.#fullscreenVertexShader = createShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SOURCE, this.#validateShaders)
+        }
+        const fragmentShader = createShader(gl, gl.FRAGMENT_SHADER, source, this.#validateShaders)
+        this.#packProgram = createProgram(gl, this.#fullscreenVertexShader, fragmentShader, this.#validateShaders)
+        gl.deleteShader(fragmentShader)
+      }
+    }
+    return this.#packProgram
+  }
+
+  // Pack the mip levels of an RGBA16F texture into the RGB9_E5 output. Each level is rendered into an
+  // RGBA8 texture, read into a pixel buffer, and uploaded from it.
+  #packLevels(program, source, fbo, mipmapCount, width, height, output) {
+    const gl = this.#gl
+    const { texture, target, faceTarget, outputMipLevel, outputLayer, outputOriginX: x, outputOriginY: y } = output
+
+    const renderTarget = gl.createTexture()
+    gl.bindTexture(gl.TEXTURE_2D, renderTarget)
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height)
+    const buffer = gl.createBuffer()
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer)
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, width * height * 4, gl.STREAM_COPY)
+    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, buffer)
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, renderTarget, 0)
+    gl.useProgram(program) // uSrc is left at its default, texture unit 0.
+
+    for (let level = 0; level < mipmapCount; level++) {
+      const w = Math.max(1, width >> level)
+      const h = Math.max(1, height >> level)
+      gl.bindTexture(gl.TEXTURE_2D, source)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, level)
+      gl.viewport(0, 0, w, h)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0)
+
+      gl.bindTexture(target, texture)
+      if (target === gl.TEXTURE_2D_ARRAY) {
+        gl.texSubImage3D(target, outputMipLevel + level, x, y, outputLayer, w, h, 1, gl.RGB, gl.UNSIGNED_INT_5_9_9_9_REV, 0)
+      } else {
+        gl.texSubImage2D(faceTarget, outputMipLevel + level, x, y, w, h, gl.RGB, gl.UNSIGNED_INT_5_9_9_9_REV, 0)
+      }
+    }
+
+    gl.bindTexture(gl.TEXTURE_2D, source)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0)
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null)
+    gl.deleteBuffer(buffer)
+    gl.deleteTexture(renderTarget)
+  }
+
+  #loadSrgbCopyProgram() {
+    if (!this.#srgbCopyProgram) {
+      const gl = this.#gl
+      if (!this.#fullscreenVertexShader) {
+        this.#fullscreenVertexShader = createShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SOURCE, this.#validateShaders)
+      }
+      const fragmentShader = createShader(gl, gl.FRAGMENT_SHADER, SRGB_COPY_SHADER_SOURCE, this.#validateShaders)
+      const program = createProgram(gl, this.#fullscreenVertexShader, fragmentShader, this.#validateShaders)
+      gl.deleteShader(fragmentShader)
+      this.#srgbCopyProgram = { program, offset: gl.getUniformLocation(program, "uOffset") }
+    }
+    return this.#srgbCopyProgram
+  }
+
   // Generate the mip levels 1 to mipmapCount - 1 of an RGBA8 (or RGBA16F, for HDR) texture from level 0, one level at a time.
   // The filter decodes sRGB colors and works in linear space, which gl.generateMipmap does not.
   // The caller saves and restores the GL state. The framebuffer is bound and left bound.
@@ -710,6 +859,335 @@ export class SparkGL {
     gl.deleteFramebuffer(drawFbo)
   }
 
+  // Save the GL state that encodeTexture modifies (to avoid interfering with three.js or other
+  // renderers), and set the state that it needs.
+  // The enable flags are read with isEnabled: unlike getParameter, which in Chrome is a synchronous
+  // round trip that waits for all the queued GPU work, isEnabled is answered from client side state.
+  #saveState() {
+    const gl = this.#gl
+    const savedState = {
+      program: gl.getParameter(gl.CURRENT_PROGRAM),
+      activeTexture: gl.getParameter(gl.ACTIVE_TEXTURE),
+      textureBinding: gl.getParameter(gl.TEXTURE_BINDING_2D),
+      framebuffer: gl.getParameter(gl.FRAMEBUFFER_BINDING),
+      readFramebuffer: gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),
+      viewport: gl.getParameter(gl.VIEWPORT),
+      blend: gl.isEnabled(gl.BLEND),
+      depthTest: gl.isEnabled(gl.DEPTH_TEST),
+      stencilTest: gl.isEnabled(gl.STENCIL_TEST),
+      cullFace: gl.isEnabled(gl.CULL_FACE),
+      scissorTest: gl.isEnabled(gl.SCISSOR_TEST),
+      pixelPackBuffer: gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING),
+      pixelUnpackBuffer: gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING),
+      textureBinding2DArray: gl.getParameter(gl.TEXTURE_BINDING_2D_ARRAY),
+      textureBindingCube: gl.getParameter(gl.TEXTURE_BINDING_CUBE_MAP),
+      unpackFlipY: gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL),
+      unpackPremultiplyAlpha: gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL),
+      arrayBuffer: gl.getParameter(gl.ARRAY_BUFFER_BINDING),
+      vertexArray: gl.getParameter(gl.VERTEX_ARRAY_BINDING)
+    }
+
+    gl.activeTexture(gl.TEXTURE0)
+    gl.disable(gl.BLEND)
+    gl.disable(gl.DEPTH_TEST)
+    gl.disable(gl.STENCIL_TEST)
+    gl.disable(gl.CULL_FACE)
+    gl.disable(gl.SCISSOR_TEST)
+
+    return savedState
+  }
+
+  #restoreState(savedState) {
+    const gl = this.#gl
+    gl.bindFramebuffer(gl.FRAMEBUFFER, savedState.framebuffer)
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, savedState.readFramebuffer)
+    gl.activeTexture(savedState.activeTexture)
+    gl.bindTexture(gl.TEXTURE_2D, savedState.textureBinding)
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, savedState.textureBinding2DArray)
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, savedState.textureBindingCube)
+    gl.useProgram(savedState.program)
+    gl.viewport(savedState.viewport[0], savedState.viewport[1], savedState.viewport[2], savedState.viewport[3])
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, savedState.pixelPackBuffer)
+    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, savedState.pixelUnpackBuffer)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, savedState.unpackFlipY)
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, savedState.unpackPremultiplyAlpha)
+
+    // Restore enable/disable state
+    if (savedState.blend) gl.enable(gl.BLEND)
+    else gl.disable(gl.BLEND)
+    if (savedState.depthTest) gl.enable(gl.DEPTH_TEST)
+    else gl.disable(gl.DEPTH_TEST)
+    if (savedState.stencilTest) gl.enable(gl.STENCIL_TEST)
+    else gl.disable(gl.STENCIL_TEST)
+    if (savedState.cullFace) gl.enable(gl.CULL_FACE)
+    else gl.disable(gl.CULL_FACE)
+    if (savedState.scissorTest) gl.enable(gl.SCISSOR_TEST)
+    else gl.disable(gl.SCISSOR_TEST)
+
+    // Restore array buffer and VAO binding
+    gl.bindBuffer(gl.ARRAY_BUFFER, savedState.arrayBuffer)
+    gl.bindVertexArray(savedState.vertexArray)
+  }
+
+  #glWrapMode(wrapMode) {
+    const gl = this.#gl
+    if (wrapMode === "repeat") return gl.REPEAT
+    if (wrapMode === "mirror") return gl.MIRRORED_REPEAT
+    return gl.CLAMP_TO_EDGE
+  }
+
+  // Filtering and wrapping of a new output texture, which has to be bound to TEXTURE_2D.
+  #setSamplerState(mipmapCount, glWrapMode) {
+    const gl = this.#gl
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mipmapCount > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, glWrapMode)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, glWrapMode)
+  }
+
+  // Create or reuse the RGBA8 texture that holds the source image, and leave it bound. A cached
+  // texture is only reused when it has exactly the same size as the image: the mipmap shader and
+  // the encoders read the whole texture (edge blocks and mip filters fetch past the image extent),
+  // so a larger texture would bleed the previous image into the result.
+  // See https://github.com/Ludicon/spark.js/issues/42.
+  #acquireSourceTexture(width, height, mipmapCount, glWrapMode, hdr = false) {
+    const gl = this.#gl
+    const reuse =
+      this.#cacheTempResources &&
+      this.#cachedSrcTexture &&
+      this.#cachedSrcWidth === width &&
+      this.#cachedSrcHeight === height &&
+      this.#cachedSrcMipLevelCount >= mipmapCount &&
+      this.#cachedSrcHdr === hdr
+
+    let texture = this.#cachedSrcTexture
+    if (reuse) {
+      gl.bindTexture(gl.TEXTURE_2D, texture)
+    } else {
+      if (this.#cacheTempResources && this.#cachedSrcTexture) {
+        gl.deleteTexture(this.#cachedSrcTexture)
+      }
+      // When caching, honor the mipmap allocation hint (minSize does not apply, see above).
+      const allocMipLevelCount = Math.max(mipmapCount, this.#cacheAllocateMipmaps ? fullMipmapCount(width, height) : 1)
+      texture = gl.createTexture()
+      gl.bindTexture(gl.TEXTURE_2D, texture)
+      gl.texStorage2D(gl.TEXTURE_2D, allocMipLevelCount, hdr ? gl.RGBA16F : gl.RGBA8, width, height)
+      if (this.#cacheTempResources) {
+        this.#cachedSrcTexture = texture
+        this.#cachedSrcWidth = width
+        this.#cachedSrcHeight = height
+        this.#cachedSrcMipLevelCount = allocMipLevelCount
+        this.#cachedSrcHdr = hdr
+      }
+    }
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, glWrapMode)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, glWrapMode)
+    return texture
+  }
+
+  #resolveUncompressedChannelCount(options) {
+    const formatOption = options.format ?? "rgb"
+    const channels = resolveChannelCount(formatOption, SparkFormatMap)
+    if (channels === undefined) {
+      throw new Error(`Unsupported format: ${formatOption}`)
+    }
+    return channels
+  }
+
+  // encodeTexture without the codecs. Whenever possible the image is uploaded, and its mipmaps
+  // generated, directly in the output texture. An RGBA8 intermediate texture is only needed for
+  // WebGL texture inputs, for R8 and RG8 mipmaps (normal maps are renormalized using the third
+  // channel), and for mipmaps written into a caller's texture. HDR textures are RGBA16F, and
+  // RGB9_E5 is packed from an RGBA16F intermediate by a shader.
+  async #encodeUncompressed(image, options, inputTexture, width, height) {
+    const gl = this.#gl
+    const channels = this.#resolveUncompressedChannelCount(options)
+    const { internalFormat, transferFormat, type, sparkFormat, texelSize, hdr, packed, srgb } = uncompressedFormat(options, channels)
+    const { mipmapCount, encodedMipmapCount } = resolveMipmapCount(options, width, height, 1)
+    const generateMipmaps = encodedMipmapCount > 1
+
+    // Anything but uploading an image renders into float textures.
+    if (hdr && (inputTexture || generateMipmaps || packed) && !gl.getExtension("EXT_color_buffer_float")) {
+      throw new Error("HDR textures require EXT_color_buffer_float")
+    }
+
+    const mipmapProgram = generateMipmaps ? await this.#loadMipmapProgram(hdr) : null
+    const packProgram = packed ? await this.#loadPackProgram() : null
+
+    // dispose() may have run while the mipmap program was loading.
+    if (this.#disposed) {
+      throw new Error("SparkGL was disposed while encoding")
+    }
+
+    const outputDesc = options.outputTexture
+    const outputTarget = outputDesc?.target ?? "2d"
+    if (outputDesc && outputTarget !== "2d" && outputTarget !== "2d-array" && outputTarget !== "cube") {
+      throw new Error(`Unsupported outputTexture target: ${outputTarget}`)
+    }
+    const outputLayerCount = outputTarget === "cube" ? 6 : outputTarget === "2d-array" ? (outputDesc.layerCount ?? 1) : 1
+    const outputIsLayered = outputTarget !== "2d"
+    const layerSelected = options.outputMipLevel !== undefined || options.outputLayer !== undefined || options.outputOrigin !== undefined
+    const { reuse, outputMipLevel, outputLayer, outputOriginX, outputOriginY } = resolveOutputTexture(
+      options,
+      outputDesc && (!outputIsLayered || layerSelected)
+        ? {
+            width: outputDesc.width,
+            height: outputDesc.height,
+            mipLevelCount: outputDesc.mipmapCount,
+            layerCount: outputLayerCount,
+            format: outputDesc.format
+          }
+        : null,
+      { width, height, mipmapCount, encodedMipmapCount, format: internalFormat }
+    )
+
+    const savedState = this.#saveState()
+    const wrapMode = options.wrap || "clamp"
+    const glWrapMode = this.#glWrapMode(wrapMode)
+    const flipY = Boolean(options.flipY)
+
+    const texture = reuse ? outputDesc.texture : gl.createTexture()
+    const target = reuse && outputIsLayered ? (outputTarget === "cube" ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D_ARRAY) : gl.TEXTURE_2D
+    const faceTarget = target === gl.TEXTURE_CUBE_MAP ? gl.TEXTURE_CUBE_MAP_POSITIVE_X + outputLayer : target
+    gl.bindTexture(target, texture)
+    if (!reuse) {
+      gl.texStorage2D(gl.TEXTURE_2D, mipmapCount, internalFormat, width, height)
+    }
+
+    // Images are uploaded without premultiplying.
+    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null)
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flipY)
+
+    // Type of the source image data. Packed textures receive it in the intermediate texture.
+    const imageType = hdr ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE
+    if (!inputTexture && !generateMipmaps && !packed) {
+      // Upload straight into the output.
+      if (target === gl.TEXTURE_2D_ARRAY) {
+        gl.texSubImage3D(target, outputMipLevel, outputOriginX, outputOriginY, outputLayer, width, height, 1, transferFormat, type, image)
+      } else {
+        gl.texSubImage2D(faceTarget, outputMipLevel, outputOriginX, outputOriginY, width, height, transferFormat, type, image)
+      }
+    } else {
+      const workInOutput = !inputTexture && !reuse && channels >= 3 && !packed
+      let workingTexture = texture
+      if (!workInOutput) {
+        workingTexture = this.#acquireSourceTexture(width, height, encodedMipmapCount, glWrapMode, hdr)
+      }
+
+      if (inputTexture) {
+        this.#blitTexture(inputTexture.texture, workingTexture, width, height, flipY)
+      } else {
+        gl.bindTexture(gl.TEXTURE_2D, workingTexture)
+        // The mipmap shader cannot render into the texture while a mipmap filter is selected.
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, imageType, image)
+      }
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+
+      const fbo = gl.createFramebuffer()
+      if (generateMipmaps) {
+        // The hardware decodes and encodes sRGB textures, the shader must not do it again.
+        let colorMode = srgb && !workInOutput ? ColorMode.sRGB : ColorMode.Linear
+        if (channels === 4) colorMode |= ColorMode.Alpha
+        if (options.normal && !hdr) colorMode = ColorMode.Normal
+        this.#generateMipmaps(
+          mipmapProgram,
+          fbo,
+          workingTexture,
+          width,
+          height,
+          encodedMipmapCount,
+          colorMode,
+          options.mipmapFilter,
+          wrapMode,
+          options.mipsAlphaScale,
+          hdr
+        )
+        gl.bindTexture(gl.TEXTURE_2D, workingTexture)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0)
+      }
+
+      if (!workInOutput) {
+        const output = { texture, target, faceTarget, outputMipLevel, outputLayer, outputOriginX, outputOriginY }
+        if (packed) {
+          this.#packLevels(packProgram, workingTexture, fbo, encodedMipmapCount, width, height, output)
+        } else {
+          this.#transferLevels(workingTexture, fbo, encodedMipmapCount, width, height, srgb, output)
+        }
+        if (!this.#cacheTempResources) gl.deleteTexture(workingTexture)
+      }
+      gl.deleteFramebuffer(fbo)
+    }
+
+    // Set last, see above. A reused texture belongs to the caller, its sampler state is left alone.
+    if (!reuse) {
+      gl.bindTexture(gl.TEXTURE_2D, texture)
+      this.#setSamplerState(mipmapCount, glWrapMode)
+    }
+
+    this.#restoreState(savedState)
+
+    let byteLength = 0
+    for (let level = 0; level < encodedMipmapCount; level++) {
+      byteLength += texelSize * Math.max(1, width >> level) * Math.max(1, height >> level)
+    }
+    const textureObject = {
+      texture,
+      width: reuse ? outputDesc.width : width,
+      height: reuse ? outputDesc.height : height,
+      format: internalFormat,
+      sparkFormat,
+      srgb,
+      mipmapCount: reuse ? outputDesc.mipmapCount : mipmapCount,
+      byteLength,
+      destroy: () => gl.deleteTexture(texture)
+    }
+    if (reuse && outputIsLayered) {
+      textureObject.target = outputTarget
+      textureObject.layerCount = outputLayerCount
+    }
+    return textureObject
+  }
+
+  // Copy the mip levels of an RGBA8 texture into the output texture, converting the format.
+  #transferLevels(source, fbo, mipmapCount, width, height, srgb, output) {
+    const gl = this.#gl
+    const { texture, target, faceTarget, outputMipLevel, outputLayer, outputOriginX: x, outputOriginY: y } = output
+    const copy = srgb ? this.#loadSrgbCopyProgram() : null
+    const drawFbo = gl.createFramebuffer()
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, drawFbo)
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo)
+    if (copy) {
+      gl.useProgram(copy.program) // uSrc is left at its default, texture unit 0.
+      gl.uniform2i(copy.offset, x, y)
+      gl.bindTexture(gl.TEXTURE_2D, source)
+    }
+
+    for (let level = 0; level < mipmapCount; level++) {
+      const w = Math.max(1, width >> level)
+      const h = Math.max(1, height >> level)
+      if (target === gl.TEXTURE_2D_ARRAY) {
+        gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, texture, outputMipLevel + level, outputLayer)
+      } else {
+        gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, faceTarget, texture, outputMipLevel + level)
+      }
+      if (copy) {
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, level)
+        gl.viewport(x, y, w, h)
+        gl.drawArrays(gl.TRIANGLES, 0, 3)
+      } else {
+        gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, source, level)
+        gl.blitFramebuffer(0, 0, w, h, x, y, x + w, y + h, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+      }
+    }
+
+    if (copy) gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0)
+    gl.deleteFramebuffer(drawFbo)
+  }
+
   async encodeTexture(image, options = {}) {
     const gl = this.#gl
 
@@ -748,6 +1226,10 @@ export class SparkGL {
       throw new Error(`Input texture descriptor needs a positive integer width and height, got ${width}x${height}`)
     }
     assert(width && height)
+
+    if (isUncompressedRequest(options)) {
+      return this.#encodeUncompressed(image, options, inputTexture, width, height)
+    }
 
     // Choose format. Default to "rgb" if no format specified
     const formatOption = options.format ?? "rgb"
@@ -838,52 +1320,10 @@ export class SparkGL {
     const timingLabel = `encodeTexture #${++this.#encodeCounter}`
     this.#time(timingLabel)
 
-    // Save GL state at the very beginning to restore later (to avoid interfering with three.js or other renderers)
-    // The enable flags are read with isEnabled: unlike getParameter, which in Chrome is a synchronous
-    // round trip that waits for all the queued GPU work, isEnabled is answered from client side state.
-    const savedState = {
-      program: gl.getParameter(gl.CURRENT_PROGRAM),
-      activeTexture: gl.getParameter(gl.ACTIVE_TEXTURE),
-      textureBinding: gl.getParameter(gl.TEXTURE_BINDING_2D),
-      framebuffer: gl.getParameter(gl.FRAMEBUFFER_BINDING),
-      readFramebuffer: gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),
-      viewport: gl.getParameter(gl.VIEWPORT),
-      blend: gl.isEnabled(gl.BLEND),
-      depthTest: gl.isEnabled(gl.DEPTH_TEST),
-      stencilTest: gl.isEnabled(gl.STENCIL_TEST),
-      cullFace: gl.isEnabled(gl.CULL_FACE),
-      scissorTest: gl.isEnabled(gl.SCISSOR_TEST),
-      pixelPackBuffer: gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING),
-      pixelUnpackBuffer: gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING),
-      textureBinding2DArray: gl.getParameter(gl.TEXTURE_BINDING_2D_ARRAY),
-      textureBindingCube: gl.getParameter(gl.TEXTURE_BINDING_CUBE_MAP),
-      unpackFlipY: gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL),
-      arrayBuffer: gl.getParameter(gl.ARRAY_BUFFER_BINDING),
-      vertexArray: gl.getParameter(gl.VERTEX_ARRAY_BINDING)
-    }
+    const savedState = this.#saveState()
 
-    gl.activeTexture(gl.TEXTURE0)
-    gl.disable(gl.BLEND)
-    gl.disable(gl.DEPTH_TEST)
-    gl.disable(gl.STENCIL_TEST)
-    gl.disable(gl.CULL_FACE)
-    gl.disable(gl.SCISSOR_TEST)
-
-    // Determine wrap mode
     const wrapMode = options.wrap || "clamp"
-    let glWrapMode
-    switch (wrapMode) {
-      case "repeat":
-        glWrapMode = gl.REPEAT
-        break
-      case "mirror":
-        glWrapMode = gl.MIRRORED_REPEAT
-        break
-      case "clamp":
-      default:
-        glWrapMode = gl.CLAMP_TO_EDGE
-        break
-    }
+    const glWrapMode = this.#glWrapMode(wrapMode)
 
     const cacheTempResources = this.#cacheTempResources
 
@@ -900,42 +1340,7 @@ export class SparkGL {
       gl.bindTexture(gl.TEXTURE_2D, srcTexture)
       savedBaseLevel = gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL)
     } else {
-      // Create or reuse input texture. A cached texture is only reused when it has exactly the
-      // same size as the image: the mipmap shader and the encoders read the whole texture (edge
-      // blocks and mip filters fetch past the image extent), so a larger texture would bleed
-      // the previous image into the result. See https://github.com/Ludicon/spark.js/issues/42.
-      const needsSrcRealloc =
-        !cacheTempResources ||
-        !this.#cachedSrcTexture ||
-        this.#cachedSrcWidth !== width ||
-        this.#cachedSrcHeight !== height ||
-        this.#cachedSrcMipLevelCount < encodedMipmapCount ||
-        this.#cachedSrcHdr !== hdr
-
-      if (!needsSrcRealloc) {
-        srcTexture = this.#cachedSrcTexture
-        gl.bindTexture(gl.TEXTURE_2D, srcTexture)
-      } else {
-        if (cacheTempResources && this.#cachedSrcTexture) {
-          gl.deleteTexture(this.#cachedSrcTexture)
-        }
-        // When caching, honor the mipmap allocation hint (minSize does not apply, see above).
-        const allocMipLevelCount = Math.max(encodedMipmapCount, this.#cacheAllocateMipmaps ? fullMipmapCount(width, height) : 1)
-        srcTexture = gl.createTexture()
-        gl.bindTexture(gl.TEXTURE_2D, srcTexture)
-        gl.texStorage2D(gl.TEXTURE_2D, allocMipLevelCount, hdr ? gl.RGBA16F : gl.RGBA8, width, height)
-        if (cacheTempResources) {
-          this.#cachedSrcTexture = srcTexture
-          this.#cachedSrcWidth = width
-          this.#cachedSrcHeight = height
-          this.#cachedSrcMipLevelCount = allocMipLevelCount
-          this.#cachedSrcHdr = hdr
-        }
-      }
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, glWrapMode)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, glWrapMode)
+      srcTexture = this.#acquireSourceTexture(width, height, encodedMipmapCount, glWrapMode, hdr)
 
       if (inputTexture) {
         this.#blitTexture(inputTexture.texture, srcTexture, width, height, Boolean(options.flipY))
@@ -984,17 +1389,8 @@ export class SparkGL {
     if (!reuseOutput) {
       gl.texStorage2D(gl.TEXTURE_2D, mipmapCount, glFormat, width, height)
 
-      // Set filtering and wrapping parameters. A reused texture belongs to the caller, its
-      // sampler state is left alone.
-      if (mipmapCount > 1) {
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-      } else {
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-      }
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, glWrapMode)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, glWrapMode)
+      // A reused texture belongs to the caller, its sampler state is left alone.
+      this.#setSamplerState(mipmapCount, glWrapMode)
     }
 
     const bw = Math.ceil(width / 4)
@@ -1138,34 +1534,7 @@ export class SparkGL {
       }
     }
 
-    // Restore GL state
-    gl.bindFramebuffer(gl.FRAMEBUFFER, savedState.framebuffer)
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, savedState.readFramebuffer)
-    gl.activeTexture(savedState.activeTexture)
-    gl.bindTexture(gl.TEXTURE_2D, savedState.textureBinding)
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, savedState.textureBinding2DArray)
-    gl.bindTexture(gl.TEXTURE_CUBE_MAP, savedState.textureBindingCube)
-    gl.useProgram(savedState.program)
-    gl.viewport(savedState.viewport[0], savedState.viewport[1], savedState.viewport[2], savedState.viewport[3])
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, savedState.pixelPackBuffer)
-    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, savedState.pixelUnpackBuffer)
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, savedState.unpackFlipY)
-
-    // Restore enable/disable state
-    if (savedState.blend) gl.enable(gl.BLEND)
-    else gl.disable(gl.BLEND)
-    if (savedState.depthTest) gl.enable(gl.DEPTH_TEST)
-    else gl.disable(gl.DEPTH_TEST)
-    if (savedState.stencilTest) gl.enable(gl.STENCIL_TEST)
-    else gl.disable(gl.STENCIL_TEST)
-    if (savedState.cullFace) gl.enable(gl.CULL_FACE)
-    else gl.disable(gl.CULL_FACE)
-    if (savedState.scissorTest) gl.enable(gl.SCISSOR_TEST)
-    else gl.disable(gl.SCISSOR_TEST)
-
-    // Restore array buffer and VAO binding
-    gl.bindBuffer(gl.ARRAY_BUFFER, savedState.arrayBuffer)
-    gl.bindVertexArray(savedState.vertexArray)
+    this.#restoreState(savedState)
 
     this.#timeEnd(timingLabel)
 

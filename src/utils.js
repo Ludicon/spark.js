@@ -33,6 +33,59 @@ export function parseCacheTempResources(option) {
   return { enabled: Boolean(option), minSize: 0, allocateMipmaps: false }
 }
 
+// Channel count of each SparkFormat.
+const FORMAT_CHANNEL_COUNT = {
+  [SparkFormat.ASTC_4x4_RGB]: 3,
+  [SparkFormat.ASTC_4x4_RGBA]: 4,
+  [SparkFormat.ASTC_4x4_HDR_RGB]: 3,
+  [SparkFormat.EAC_R]: 1,
+  [SparkFormat.EAC_RG]: 2,
+  [SparkFormat.ETC2_RGB]: 3,
+  [SparkFormat.BC1_RGB]: 3,
+  [SparkFormat.BC4_R]: 1,
+  [SparkFormat.BC5_RG]: 2,
+  [SparkFormat.BC6H_RGB]: 3,
+  [SparkFormat.BC7_RGB]: 3,
+  [SparkFormat.BC7_RGBA]: 4
+}
+
+const isRGB9E5 = format => format === "rgb9e5" || format === "rgb9e5ufloat"
+
+/** Whether the options ask for an uncompressed texture. The "rgb9e5" format has no codec. */
+export function isUncompressedRequest(options) {
+  return options.compress === false || isRGB9E5(options.format)
+}
+
+/**
+ * Whether an uncompressed texture is HDR, and whether it is packed as rgb9e5 instead of rgba16float.
+ * As in the compressed case, HDR formats imply `hdr`.
+ */
+export function resolveUncompressedHDR(options, channels) {
+  const format = options.format ?? "rgb"
+  const hdrFormat =
+    typeof format === "number" ? format === SparkFormat.BC6H_RGB || format === SparkFormat.ASTC_4x4_HDR_RGB : /hdr|bc6h|ufloat|rgb9e5/.test(format)
+  const hdr = Boolean(options.hdr) || hdrFormat
+  if (hdr && channels < 3) {
+    throw new Error(`Unsupported HDR format: ${format}`)
+  }
+  const packed = hdr && (isRGB9E5(format) || (Boolean(options.preferLowQuality) && channels === 3))
+  return { hdr, packed }
+}
+
+// Channel mask for each channel count.
+export const CHANNEL_MASKS = [null, "r", "rg", "rgb", "rgba"]
+
+/**
+ * Channel count of the `format` option, used when `compress` is false. Accepts the same values as
+ * the compressed encoders (other than "auto"), but does not depend on what the device supports.
+ */
+export function resolveChannelCount(format, formatMap) {
+  if (typeof format === "number") return FORMAT_CHANNEL_COUNT[format]
+  if (format === "hdr" || isRGB9E5(format)) return 3
+  const key = ["bc4-r", "bc5-rg", "bc7-rgb", "bc7-rgba", "astc-rgb", "bc1-rgb", "etc2-rgb", "eac-r"].find(k => k.includes(format))
+  return FORMAT_CHANNEL_COUNT[formatMap[format] ?? formatMap[key]]
+}
+
 // Generated mip chains stop at 4x4 by default, the size of a compressed block.
 const MIN_MIP_SIZE = 4
 
@@ -59,7 +112,7 @@ export function fullMipmapCount(width, height, minSize = MIN_MIP_SIZE) {
  *
  * Returns { mipmapCount, encodedMipmapCount }.
  */
-export function resolveMipmapCount(options, width, height) {
+export function resolveMipmapCount(options, width, height, minSize = MIN_MIP_SIZE) {
   const generateMipmaps = Boolean(options.generateMipmaps || options.mips)
   let mipmapCount
   if (options.mipmapCount !== undefined) {
@@ -68,7 +121,7 @@ export function resolveMipmapCount(options, width, height) {
     }
     mipmapCount = Math.min(options.mipmapCount, fullMipmapCount(width, height, 1))
   } else {
-    mipmapCount = generateMipmaps ? fullMipmapCount(width, height) : 1
+    mipmapCount = generateMipmaps ? fullMipmapCount(width, height, minSize) : 1
   }
   return { mipmapCount, encodedMipmapCount: generateMipmaps ? mipmapCount : 1 }
 }

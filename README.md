@@ -227,6 +227,8 @@ If you display the attribution somewhere else, such as in your credits or footer
 const spark = await Spark.create(device, { attribution: false })
 ```
 
+If you only use `compress: false`, no Spark codec is used, and you can pass `attribution: false`.
+
 ## License
 
 *spark.js* is free for non-commercial use, or until your product reaches $100,000 in lifetime revenue.

@@ -1,5 +1,6 @@
 // WebGL shaders - lazy dynamic imports for tree-shaking AND runtime efficiency
 export default {
+  "rgb9e5.glsl": () => import("./rgb9e5.glsl?raw").then(m => m.default),
   "spark_astc_hdr_rgb.glsl": () => import("./spark_astc_hdr_rgb.glsl?raw").then(m => m.default),
   "spark_astc_rgb.glsl": () => import("./spark_astc_rgb.glsl?raw").then(m => m.default),
   "spark_astc_rgba.glsl": () => import("./spark_astc_rgba.glsl?raw").then(m => m.default),

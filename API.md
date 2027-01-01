@@ -151,6 +151,11 @@ Loads an image and encodes it to a compressed GPU texture.
 
     Default: `rgb`.
 
+  - **`compress`** (`boolean`, default: `true`)
+    Set to `false` to skip the Spark codecs and produce an uncompressed `r8unorm`, `rg8unorm` or `rgba8unorm` texture (R8, RG8 or RGBA8 in WebGL), according to the channels of `format`. `"rgb"` is stored as RGBA and keeps the alpha of the source. The image is not resized to a multiple of 4, and generated mip chains go down to 1x1. Writing into a caller's `r8unorm` or `rg8unorm` `GPUTexture` requires `RENDER_ATTACHMENT` usage.
+
+    With `hdr`, the texture is `rgba16float` (`rgb` or `rgba`; alpha is preserved). `preferLowQuality` with `rgb` selects `rgb9e5ufloat` instead, at half the memory. The `"rgb9e5"` format selects it too, and implies both `hdr` and `compress: false`. sRGB source textures are decoded to linear. In WebGL, mipmaps, `rgb9e5` and `WebGLTexture` inputs require `EXT_color_buffer_float`. In WebGPU, `rgba32float` sources require `float32-filterable` when they are converted, and `rgb9e5` is limited by `maxStorageBufferBindingSize` (8192x4096 by default).
+
   - **`preferLowQuality`** (`boolean`)
     Hint for the automatic format selector. When the input format is `"rgb"` it chooses 8 bit per block formats like `"bc1"` or `"etc2"` instead of `"bc7"` or `"astc"`. Default: `false`.
 
