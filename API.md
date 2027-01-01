@@ -66,6 +66,7 @@ Creates a new `Spark` instance for WebGPU.
   - `preload` (`boolean` or `string[]`, default: `false`) - Whether to preload all or a subset of the encoder pipelines. Pipelines that are not preloaded are compiled on-demand when first used.
   - `cacheTempResources` (`boolean` or `object`, default: `false`) - Whether to cache temporary resources for reuse across `encodeTexture` calls. Cached resources grow to fit the largest encode and are freed by `freeTempResources()` or `dispose()`. Improves performance when encoding multiple textures. Pass an object to enable caching and control the allocation (see [Resource Caching](#resource-caching)).
   - `verbose` (`boolean`, default: `false`) - Enable verbose logging for debugging.
+  - `attribution` (`boolean`, default: `true`) - Display the "Powered by spark.js" link that the [EULA](https://ludicon.com/sparkjs/eula.html) asks for. See [Attribution](README.md#attribution).
   - `useTimestampQueries` (`boolean`, default: `false`) - Enable GPU timestamp queries for performance profiling (requires `timestamp-query` feature and enabling unsafe WebGPU features in the browser).
 
 **Returns:** `Promise<Spark>` - Initialized `Spark` instance.
@@ -109,6 +110,7 @@ Creates a new `SparkGL` instance for WebGL2.
     - `string[]` - Array of format names to preload (e.g., `["bc7", "astc"]`)
   - `cacheTempResources` (`boolean` or `object`, default: `false`) - Whether to cache temporary resources for reuse across `encodeTexture` calls. Cached resources grow to fit the largest encode and are freed by `freeTempResources()` or `dispose()`. Improves performance when encoding multiple textures. Pass an object to enable caching and control the allocation (see [Resource Caching](#resource-caching)).
   - `verbose` (`boolean`, default: `false`) - Enable verbose logging for debugging.
+  - `attribution` (`boolean`, default: `true`) - Display the "Powered by spark.js" link that the [EULA](https://ludicon.com/sparkjs/eula.html) asks for. See [Attribution](README.md#attribution).
   - `validateShaders` (`boolean`, default: `false`) - Enable WebGL shader validation. Only enable thsi for debuggigng, as it disables async shader compilation.
 
 **Returns:** `SparkGL` - Initialized `SparkGL` instance.
@@ -568,6 +570,8 @@ const map = new SparkExternalTexture(result)
 const material = new THREE.MeshBasicMaterial({ map })
 ```
 
+Wrap modes default to clamp-to-edge. With `WebGLRenderer`, three.js ignores `wrapS` and `wrapT` on external textures, so you must choose the mode when encoding, for example with `wrap: "repeat"` for a tiling texture. With `WebGPURenderer` three.js creates the sampler, so set `wrapS` and `wrapT` as usual, and pass `wrap` to the encoder too so that mipmaps are generated accordingly.
+
 #### `new SparkExternalTexture(result)`
 
 A subclass of `THREE.ExternalTexture`. Pass it the value returned by `encodeTexture` as is: a `GPUTexture` for `Spark`, or the result object for `SparkGL`. The constructor takes the GPU texture out of the result, so the code is the same for both backends. `result` can be omitted (or `null`) to create an empty texture.
@@ -634,6 +638,8 @@ registerSparkLoader(loader, spark, { mips: true })
 const gltf = await loader.loadAsync("model.glb")
 scene.add(gltf.scene)
 ```
+
+Textures are encoded with the `wrapS` mode of their glTF sampler, which also applies to the edges of the generated mipmaps. `wrapT` is assumed to be the same: a warning is printed once if it is not, and in WebGL its value is ignored. Textures that share an image also share the GPU texture, so they get the wrap mode of the first one that is loaded.
 
 The textures it creates are `SparkExternalTexture` objects, so the GPU memory is released when the textures are disposed. three.js does not dispose the textures of a model for you, so traverse the scene when you are done with it:
 

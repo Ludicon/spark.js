@@ -1220,3 +1220,27 @@ for (const [wrap, expected] of [
     assert.equal(tracker.live.size, 0, `leaked GL resources: ${tracker.describe()}`)
   })
 }
+
+// The wrap mode of the result is what WebGL, and three.js with external textures, sample with.
+for (const [wrap, expected] of [
+  [undefined, "CLAMP_TO_EDGE"],
+  ["clamp", "CLAMP_TO_EDGE"],
+  ["mirror", "MIRRORED_REPEAT"],
+  ["repeat", "REPEAT"]
+]) {
+  test(`SparkGL: wrap mode of the created texture (${wrap ?? "default"})`, async () => {
+    const tracker = createGL()
+    const gl = tracker.gl
+    const spark = SparkGL.create(gl)
+
+    const image = await makePixelImage(16, 16, () => [255, 255, 255, 255])
+    const result = await spark.encodeTexture(image, { format: "rgb", wrap })
+    gl.bindTexture(gl.TEXTURE_2D, result.texture)
+    assert.equal(gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S), gl[expected])
+    assert.equal(gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T), gl[expected])
+
+    gl.deleteTexture(result.texture)
+    await spark.dispose()
+    assert.equal(tracker.live.size, 0, `leaked GL resources: ${tracker.describe()}`)
+  })
+}

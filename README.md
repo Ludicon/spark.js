@@ -209,6 +209,24 @@ tiles.registerPlugin( new GLTFExtensionsPlugin( {
 ```
 
 
+## Attribution
+
+The [*spark.js* EULA](https://ludicon.com/sparkjs/eula.html) asks products to visibly include "Powered by spark.js⚡️", with a link to [ludicon.com/sparkjs](https://ludicon.com/sparkjs/). *spark.js* does that by default: `Spark.create` and `SparkGL.create` add the link to the bottom right corner of the page, and shorten it to ⚡️ in small windows.
+
+To move it, call `showAttribution`, which replaces the default one. Pass `corner` to pick another corner, or `container` to place it inside a positioned element, such as the one around your canvas:
+
+```js
+import { showAttribution } from "@ludicon/spark.js"
+
+showAttribution({ corner: "bottom-left" })
+```
+
+If you display the attribution somewhere else, such as in your credits or footer, or your license waives it, turn it off:
+
+```js
+const spark = await Spark.create(device, { attribution: false })
+```
+
 ## License
 
 *spark.js* is free for non-commercial use, or until your product reaches $100,000 in lifetime revenue.

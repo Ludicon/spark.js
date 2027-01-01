@@ -1,4 +1,6 @@
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js"
 import { SparkGL } from "../../src/index.js"
+import { registerSparkLoader } from "../../src/three-gltf.js"
 import { SparkExternalTexture } from "../../src/three.js"
 import { test, assert, skip, makeTestImage } from "../harness.js"
 import { trackGL } from "../gl-tracker.js"
@@ -94,4 +96,68 @@ test("SparkExternalTexture: copying from an ordinary texture does not own anythi
   const texture = new SparkExternalTexture()
   assert.equal(texture.result, null)
   texture.dispose() // Nothing to release.
+})
+
+test("glTF plugin: the textures have the wrap mode of their sampler", async () => {
+  const gl = new OffscreenCanvas(4, 4).getContext("webgl2")
+  if (!gl) skip("WebGL2 not available")
+  const spark = SparkGL.create(gl)
+
+  const canvas = new OffscreenCanvas(16, 16)
+  canvas.getContext("2d").fillRect(0, 0, 16, 16)
+  const blob = await canvas.convertToBlob()
+  const uri = await new Promise(resolve => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result)
+    reader.readAsDataURL(blob)
+  })
+
+  // One image per texture, since textures that share an image share the GPU texture.
+  const samplers = [{ wrapS: 33071, wrapT: 33071 }, { wrapS: 33648, wrapT: 10497 }, {}]
+  const textures = [{ source: 0, sampler: 0 }, { source: 1, sampler: 1 }, { source: 2, sampler: 2 }, { source: 3 }]
+  const expected = [
+    [gl.CLAMP_TO_EDGE, gl.CLAMP_TO_EDGE],
+    [gl.MIRRORED_REPEAT, gl.MIRRORED_REPEAT],
+    [gl.REPEAT, gl.REPEAT],
+    [gl.REPEAT, gl.REPEAT]
+  ]
+  const json = {
+    asset: { version: "2.0" },
+    images: textures.map(() => ({ uri })),
+    samplers,
+    textures,
+    materials: textures.map((_, index) => ({ pbrMetallicRoughness: { baseColorTexture: { index } } }))
+  }
+
+  const loader = new GLTFLoader()
+  registerSparkLoader(loader, spark)
+
+  // Sampler 1 has different wrapS and wrapT modes, which is reported once, however many models are loaded.
+  const warnings = []
+  const warn = console.warn
+  console.warn = message => warnings.push(message)
+  // The model has no meshes, so the textures are only loaded when they are requested.
+  const load = async () => {
+    const gltf = await loader.parseAsync(JSON.stringify(json), "")
+    return Promise.all(textures.map((_, i) => gltf.parser.getDependency("texture", i)))
+  }
+  let loaded
+  try {
+    loaded = await load()
+    for (const texture of await load()) texture.dispose()
+  } finally {
+    console.warn = warn
+  }
+  assert.equal(warnings.filter(message => message.includes("wrapT")).length, 1, warnings.join("\n"))
+
+  for (let i = 0; i < textures.length; i++) {
+    const texture = loaded[i]
+    assert.ok(texture.isExternalTexture, `texture ${i} was not encoded with Spark`)
+    gl.bindTexture(gl.TEXTURE_2D, texture.sourceTexture)
+    const actual = [gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S), gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T)]
+    assert.equal(actual.join(), expected[i].join(), `wrap modes of texture ${i}`)
+    texture.dispose()
+  }
+
+  await spark.dispose()
 })

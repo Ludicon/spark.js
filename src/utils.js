@@ -1,5 +1,20 @@
 // Shared utilities for spark.js and spark-gl.js
 
+export const SparkFormat = {
+  ASTC_4x4_RGB: 0,
+  ASTC_4x4_RGBA: 1,
+  ASTC_4x4_HDR_RGB: 2,
+  EAC_R: 3,
+  EAC_RG: 4,
+  ETC2_RGB: 5,
+  BC1_RGB: 6,
+  BC4_R: 7,
+  BC5_RG: 8,
+  BC6H_RGB: 9,
+  BC7_RGB: 10,
+  BC7_RGBA: 11
+}
+
 /**
  * Normalize the cacheTempResources option, which is either a boolean or an object
  * { minSize, allocateMipmaps }. Returns { enabled, minSize, allocateMipmaps }.

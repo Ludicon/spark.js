@@ -8,8 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `showAttribution()` displays the "Powered by spark.js" link that the EULA asks for.
 - `SparkExternalTexture`, in `@ludicon/spark.js/three`, wraps the result of `encodeTexture` for three.js and destroys the GPU texture when it is disposed. Clones share the GPU texture, which is destroyed with the last one. three.js does not manage the resources behind a `THREE.ExternalTexture`.
 - The result of `SparkGL.encodeTexture` has a `destroy()` method that deletes the WebGL texture.
+- The three.js glTF plugin encodes textures with the wrap mode of their glTF sampler, so that the mipmaps of tiling textures are seamless.
 - `outputLayer` option to encode into a layer of a texture array or a face of a cube map, in both `Spark` and `SparkGL`. (#57)
 - `outputOrigin` option to encode into a rectangle of the output texture, to fill texture atlases such as the page cache of a virtual texture, in both `Spark` and `SparkGL`.
 - `wrap` option (`"clamp"`, `"repeat"` or `"mirror"`) to control how the `"sharp"` mipmap filter treats the edges of the image, so that tiling textures get seamless mips. It works in both `Spark` and `SparkGL`.
@@ -19,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `Spark.create` and `SparkGL.create` display the "Powered by spark.js" link in the page by default. Pass `attribution: false` to turn it off.
 - **Breaking:** the `"magic"` mipmap filter is now called `"sharp"`. Values other than `"box"` still select the sharp filter at runtime, but the TypeScript types only accept `"box" | "sharp"`. (#60)
 - `SparkGL` now defaults to `wrap: "clamp"` for the texture that it creates, instead of `"repeat"`, so that the default matches the mipmap filter and `Spark`. Pass `wrap: "repeat"` to keep the old behavior.
 - The `"box"` mipmap filter is now a polyphase box filter that handles non multiple of two sizes correctly. The `"sharp"` filter assumes that each level is half the size of the previous one, so non power of two images use `"box"` instead. Both backends behave the same. (#59)
@@ -29,6 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - The textures that the three.js glTF plugin (`registerSparkLoader`, `createSparkPlugins`) creates are released when they are disposed, instead of leaking in `SparkGL` and being destroyed under their clones in `Spark`.
+- `Spark` with `cacheTempResources` failed to encode an sRGB texture after a linear one of the same size.
 - `SparkGL` averaged sRGB mipmaps in gamma space, which made them too dark. They are now filtered in linear space, like in `Spark`. (#58)
 - `SparkGL` no longer stalls the GPU while saving the GL state: it uses `gl.isEnabled` instead of `gl.getParameter`.
 

@@ -45,6 +45,27 @@ test("Spark: dispose frees resources without throwing", async () => {
   device.destroy()
 })
 
+// The cached input texture is reused by encodes of the same size, whatever their color space.
+for (const order of [
+  [false, true],
+  [true, false]
+]) {
+  test(`Spark: cached resources are reused across color spaces (srgb ${order.join(" then ")})`, async () => {
+    const device = await createDevice()
+    const spark = await Spark.create(device, { cacheTempResources: true })
+
+    const image = await makeTestImage()
+    await expectNoValidationErrors(device, async () => {
+      for (const srgb of order) {
+        const texture = await spark.encodeTexture(image, { format: "rgb", srgb, generateMipmaps: true })
+        texture.destroy()
+      }
+      spark.dispose()
+    })
+    device.destroy()
+  })
+}
+
 test("Spark: dispose before any encode does not throw", async () => {
   const device = await createDevice()
   const spark = await Spark.create(device)

@@ -11,21 +11,22 @@ const Channel = {
   RGBA: 15 // 1111
 }
 
+// The wrap modes of a glTF sampler, as Spark wrap modes. The default is to repeat.
+const WrapMode = {
+  33071: "clamp",
+  33648: "mirror",
+  10497: "repeat"
+}
+
+let warnedAboutWrapModes = false // Warn only once, applications may load many models.
+
 export class GLTFSparkPlugin {
   constructor(name, parser, spark, options) {
     this.name = name
     this.parser = parser
 
-    this.loaders = {
-      ["rgba"]: new SparkLoader(parser.fileLoader.manager, spark, options, "rgba"),
-      ["rgba-srgb"]: new SparkLoader(parser.fileLoader.manager, spark, options, "rgba", THREE.SRGBColorSpace),
-      ["rgb"]: new SparkLoader(parser.fileLoader.manager, spark, options, "rgb"),
-      ["rgb-srgb"]: new SparkLoader(parser.fileLoader.manager, spark, options, "rgb", THREE.SRGBColorSpace),
-      ["rg"]: new SparkLoader(parser.fileLoader.manager, spark, options, "rg"),
-      ["normal"]: new SparkLoader(parser.fileLoader.manager, spark, { ...options, normal: true }, "rg"),
-      ["r"]: new SparkLoader(parser.fileLoader.manager, spark, options, "r"),
-      [""]: new THREE.TextureLoader()
-    }
+    this.spark = spark
+    this.options = options
 
     const textureCount = this.parser.json.textures?.length || 0
     const textureColorSpaces = new Array(textureCount).fill(THREE.NoColorSpace)
@@ -157,7 +158,30 @@ export class GLTFSparkPlugin {
       format = "normal"
     }
 
-    const loader = this.loaders[format]
+    const sampler = this.parser.json.samplers?.[tex.sampler]
+    // The encoder takes a single wrap mode, so we assume that wrapT is the same as wrapS.
+    const wrap = WrapMode[sampler?.wrapS] ?? "repeat"
+    if (format && wrap !== (WrapMode[sampler?.wrapT] ?? "repeat") && !warnedAboutWrapModes) {
+      warnedAboutWrapModes = true
+      console.warn(`spark.js: texture ${textureIndex} has different wrapS and wrapT modes. Only wrapS is supported, and is used for both.`)
+    }
+
+    // Loaders only receive the URL of the image, so each texture gets its own, with its settings. GLTFLoader
+    // loads each image once, so textures that share an image get the format and wrap mode of the first one.
+    let loader
+    if (!format) {
+      // three.js sets the wrap mode of the textures that it uploads.
+      loader = new THREE.TextureLoader()
+    } else {
+      const [channelNames, suffix] = format.split("-")
+      loader = new SparkLoader(
+        this.parser.fileLoader.manager,
+        this.spark,
+        { ...this.options, wrap, ...(isNormal && { normal: true }) },
+        isNormal ? "rg" : channelNames,
+        suffix === "srgb" ? THREE.SRGBColorSpace : THREE.NoColorSpace
+      )
+    }
 
     return this.parser.loadTextureImage(textureIndex, imageIndex, loader)
   }
@@ -179,7 +203,7 @@ class SparkLoader extends THREE.TextureLoader {
     const normal = this.options.normal // this.format == "rg"
 
     this.spark
-      .encodeTexture(url, { format, srgb, mips, normal, preferLowQuality: this.options.preferLowQuality })
+      .encodeTexture(url, { format, srgb, mips, normal, wrap: this.options.wrap, preferLowQuality: this.options.preferLowQuality })
       .then(textureObject => {
         // Spark returns a GPUTexture, SparkGL an object with a .texture property. The external texture
         // destroys it when it is disposed.

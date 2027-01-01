@@ -8,23 +8,10 @@ import {
   parseCacheTempResources,
   resolveOutputTexture,
   resolveMipmapCount,
-  fullMipmapCount
+  fullMipmapCount,
+  SparkFormat
 } from "./utils.js"
-
-const SparkFormat = {
-  ASTC_4x4_RGB: 0,
-  ASTC_4x4_RGBA: 1,
-  ASTC_4x4_HDR_RGB: 2,
-  EAC_R: 3,
-  EAC_RG: 4,
-  ETC2_RGB: 5,
-  BC1_RGB: 6,
-  BC4_R: 7,
-  BC5_RG: 8,
-  BC6H_RGB: 9,
-  BC7_RGB: 10,
-  BC7_RGBA: 11
-}
+import { showDefaultAttribution } from "./attribution.js"
 
 const SparkFormatName = [
   /* 0  */ "astc-4x4-rgb", // ASTC_4x4_RGB
@@ -287,6 +274,7 @@ class Spark {
    * @param {GPUDevice} device - WebGPU device.
    * @param {Object} options - Encoder options.
    * @param {boolean} options.preload - Whether to preload all encoder pipelines (false by default).
+   * @param {boolean} options.attribution - Whether to display the "Powered by spark.js" link in the page (true by default).
    * @param {boolean|{minSize?: number, allocateMipmaps?: boolean}} options.cacheTempResources - Whether to cache temporary resources for reuse across encodeTexture calls (false by default). An object enables caching and hints how cached resources are allocated.
    * @param {boolean} options.verbose - Whether to enable verbose logging (false by default).
    * @returns {Promise<void>} Resolves when initialization is complete.
@@ -300,6 +288,7 @@ class Spark {
       options.verbose ?? false,
       options.cacheTempResources ?? false
     )
+    if (options.attribution !== false) showDefaultAttribution()
     return instance
   }
 
@@ -743,17 +732,9 @@ class Spark {
     // HDR input is always converted to rgba16float, which has enough range and precision for the HDR encoders.
     const inputFormat = hdr ? "rgba16float" : options.input_bgra ? "bgra8unorm" : "rgba8unorm"
 
+    // Both view formats are always requested, since a cached texture may be reused by an encode in the other color space.
     // Compatibility mode forbits multi-format views, so we do not alias and rely on sRGBManual in the shader.
-    const inputViewFormats =
-      this.#compatibilityMode || hdr
-        ? undefined
-        : options.input_bgra
-          ? srgb
-            ? ["bgra8unorm", "bgra8unorm-srgb"]
-            : ["bgra8unorm"]
-          : srgb
-            ? ["rgba8unorm", "rgba8unorm-srgb"]
-            : ["rgba8unorm"]
+    const inputViewFormats = this.#compatibilityMode || hdr ? undefined : [inputFormat, `${inputFormat}-srgb`]
 
     // Float textures cannot be copied to a texture of a different format, so convert them in the process pass.
     const needsFormatConversion = hdr && image instanceof GPUTexture && generateMipmaps && image.format != inputFormat
