@@ -208,7 +208,6 @@ tiles.registerPlugin( new GLTFExtensionsPlugin( {
 } ) );
 ```
 
-
 ## Attribution
 
 The [*spark.js* EULA](https://ludicon.com/sparkjs/eula.html) asks products to visibly include "Powered by spark.js⚡️", with a link to [ludicon.com/sparkjs](https://ludicon.com/sparkjs/). *spark.js* does that by default: `Spark.create` and `SparkGL.create` add the link to the bottom right corner of the page, and shorten it to ⚡️ in small windows.
@@ -227,7 +226,11 @@ If you display the attribution somewhere else, such as in your credits or footer
 const spark = await Spark.create(device, { attribution: false })
 ```
 
-If you only use `compress: false`, no Spark codec is used, and you can pass `attribution: false`.
+If you only need uncompressed textures, create the instance with `codecs: false`. No Spark codec is used, and no attribution is displayed or required:
+
+```js
+const spark = await Spark.create(device, { codecs: false })
+```
 
 ## License
 
