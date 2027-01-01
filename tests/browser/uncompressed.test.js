@@ -329,7 +329,8 @@ function toHalf(v) {
   return exponent > 0 ? (exponent << 10) | ((bits >>> 13) & 1023) : Math.round(v * 2 ** 24)
 }
 
-// The reference encoder of EXT_texture_shared_exponent, and its decoder.
+// The reference encoder of EXT_texture_shared_exponent, and its decoder:
+// https://registry.khronos.org/OpenGL/extensions/EXT/EXT_texture_shared_exponent.txt
 function packRGB9E5(r, g, b) {
   const [rc, gc, bc] = [r, g, b].map(v => Math.min(Math.max(v, 0), 65408))
   const max = Math.max(rc, gc, bc)

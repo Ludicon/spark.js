@@ -4,7 +4,8 @@
 @group(0) @binding(0) var src : texture_2d<f32>;
 @group(0) @binding(1) var<storage, read_write> dst : array<u32>;
 
-// The encoding of EXT_texture_shared_exponent: 9 bit mantissas with a shared 5 bit exponent.
+// 9 bit mantissas with a shared 5 bit exponent. Follows the reference encoder in:
+// https://registry.khronos.org/OpenGL/extensions/EXT/EXT_texture_shared_exponent.txt
 fn pack_rgb9e5(color : vec3f) -> u32 {
     let c = clamp(color, vec3f(0.0), vec3f(65408.0)); // The largest representable value.
     let m = max(c.r, max(c.g, c.b));
