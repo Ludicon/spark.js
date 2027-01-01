@@ -57,6 +57,7 @@ export default defineConfig({
         "custom-mipmaps": resolve(__dirname, "examples/custom-mipmaps.html"),
         "custom-mipmaps-gl": resolve(__dirname, "examples/custom-mipmaps-gl.html"),
         svg: resolve(__dirname, "examples/svg.html"),
+        "svg-gl": resolve(__dirname, "examples/svg-gl.html"),
         canvas: resolve(__dirname, "examples/canvas.html"),
         "canvas-gl": resolve(__dirname, "examples/canvas-gl.html"),
         video: resolve(__dirname, "examples/video.html"),

@@ -1,0 +1,142 @@
+<!doctype html>
+<html>
+  <!-- prettier-ignore -->
+  <head>
+    <title>spark.js - SVG example (WebGL)</title>
+    <style>
+      body { margin: 0; font-family: sans-serif; }
+      canvas { display: block; }
+      #error {
+        position: absolute; top: 50%; left: 50%;
+        transform: translate(-50%, -50%);
+        padding: 2em; max-width: 600px; text-align: center;
+        background: rgba(255,255,255,0.95); border-radius: 10px;
+        box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+      }
+    </style>
+  </head>
+
+  <body>
+    <canvas id="glCanvas"></canvas>
+    <script type="module">
+      import { SparkGL } from "@ludicon/spark.js"
+
+      function showError(message) {
+        const el = document.createElement("div")
+        el.id = "error"
+        el.innerHTML = `<h1>Error</h1><p>${message}</p>`
+        document.body.appendChild(el)
+      }
+
+      async function init() {
+        const canvas = document.getElementById("glCanvas")
+        const gl = canvas.getContext("webgl2", { antialias: false, depth: false, stencil: false })
+        if (!gl) { showError("WebGL2 is not supported."); return }
+
+        const spark = SparkGL.create(gl, { preload: ["rgba"] })
+        if (spark.getSupportedFormats().length === 0) {
+          showError("No compressed texture formats supported on this device.")
+          return
+        }
+
+        const compressedTexture = await spark.encodeTexture("./assets/Tiger.svg", { format: "rgba" })
+
+        // The first row of the texture is the top of the image, so the quad is flipped vertically.
+        const vertexShaderSource = `#version 300 es
+          in vec2 position;
+          in vec2 texCoord;
+          out vec2 vTexCoord;
+          uniform vec2 uCanvasSize;
+          uniform vec2 uTextureSize;
+          void main() {
+            vTexCoord = texCoord;
+            // Maintain a 1:1 aspect ratio.
+            float aspect = (uTextureSize.y * uCanvasSize.x) / (uCanvasSize.y * uTextureSize.x);
+            vec2 scale = vec2(min(1.0, 1.0 / aspect), max(-1.0, -aspect));
+            gl_Position = vec4(position * scale, 0.0, 1.0);
+          }`
+
+        // Blend the transparent parts of the image over gray.
+        const fragmentShaderSource = `#version 300 es
+          precision mediump float;
+          in vec2 vTexCoord;
+          out vec4 fragColor;
+          uniform sampler2D uTexture;
+          void main() {
+            vec4 color = texture(uTexture, vTexCoord);
+            fragColor = vec4(mix(vec3(0.5), color.rgb, color.a), 1.0);
+          }`
+
+        function compileShader(type, src) {
+          const s = gl.createShader(type)
+          gl.shaderSource(s, src)
+          gl.compileShader(s)
+          if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+            console.error(gl.getShaderInfoLog(s))
+            return null
+          }
+          return s
+        }
+
+        const program = gl.createProgram()
+        gl.attachShader(program, compileShader(gl.VERTEX_SHADER, vertexShaderSource))
+        gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, fragmentShaderSource))
+        gl.linkProgram(program)
+
+        // prettier-ignore
+        const vertices = new Float32Array([
+          // position (x, y), texCoord (u, v)
+          -1, -1, 0, 0,
+           1, -1, 1, 0,
+          -1,  1, 0, 1,
+           1,  1, 1, 1
+        ])
+        const vertexBuffer = gl.createBuffer()
+        gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer)
+        gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW)
+
+        const positionLoc = gl.getAttribLocation(program, "position")
+        const texCoordLoc = gl.getAttribLocation(program, "texCoord")
+        const canvasSizeLoc = gl.getUniformLocation(program, "uCanvasSize")
+        const textureSizeLoc = gl.getUniformLocation(program, "uTextureSize")
+        const textureLoc = gl.getUniformLocation(program, "uTexture")
+
+        function render() {
+          gl.viewport(0, 0, canvas.width, canvas.height)
+          gl.clearColor(0.0, 0.0, 0.0, 1.0)
+          gl.clear(gl.COLOR_BUFFER_BIT)
+          gl.useProgram(program)
+
+          gl.activeTexture(gl.TEXTURE0)
+          gl.bindTexture(gl.TEXTURE_2D, compressedTexture.texture)
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+          gl.uniform1i(textureLoc, 0)
+          gl.uniform2f(canvasSizeLoc, canvas.width, canvas.height)
+          gl.uniform2f(textureSizeLoc, compressedTexture.width, compressedTexture.height)
+
+          gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer)
+          gl.enableVertexAttribArray(positionLoc)
+          gl.vertexAttribPointer(positionLoc, 2, gl.FLOAT, false, 16, 0)
+          gl.enableVertexAttribArray(texCoordLoc)
+          gl.vertexAttribPointer(texCoordLoc, 2, gl.FLOAT, false, 16, 8)
+
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+        }
+
+        function resize() {
+          canvas.width = window.innerWidth
+          canvas.height = window.innerHeight
+          render()
+        }
+        window.addEventListener("resize", resize)
+        resize()
+      }
+
+      init().catch(err => {
+        console.error(err)
+        showError(`Initialization failed: ${err.message}`)
+      })
+    </script>
+  </body>
+</html>

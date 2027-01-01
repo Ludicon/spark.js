@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `resolveFormat(options)` returns the format that `encodeTexture` would produce for the given options (`format`, `sparkFormat`, `srgb`, `blockSize`), so the output texture can be created ahead of the first encode.
 - Example: virtual texture ([WebGPU](https://ludicon.github.io/spark.js/virtual-texture.html), [WebGL](https://ludicon.github.io/spark.js/virtual-texture-gl.html)), a procedural texture of a million texels per side that is streamed into a compressed atlas one page at a time, with `outputOrigin`.
 - Examples: video thumbnails encoded into a texture array ([WebGPU](https://ludicon.github.io/spark.js/thumbnails.html), [WebGL](https://ludicon.github.io/spark.js/thumbnails-gl.html)) and an environment map baked into a compressed cube map ([WebGPU](https://ludicon.github.io/spark.js/three-envmap.html), [WebGL](https://ludicon.github.io/spark.js/three-envmap-gl.html)).
+- Example: SVG image with WebGL ([WebGL](https://ludicon.github.io/spark.js/svg-gl.html)).
 
 ### Changed
 
