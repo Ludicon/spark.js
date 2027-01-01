@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - `showAttribution()` displays the "Powered by spark.js" link that the EULA asks for.
-- `compress: false` option, in both `Spark` and `SparkGL`, to load images and generate mipmaps without the Spark codecs, into uncompressed R8, RG8 or RGBA8 textures. With `hdr` they are RGBA16F, or RGB9_E5 with the `"rgb9e5"` format or `preferLowQuality`.
+- `compress: false` option, in both `Spark` and `SparkGL`, to load images and generate mipmaps without the Spark codecs, into uncompressed R8, RG8 or RGBA8 textures. With `hdr` they are RGBA16F, or RGB9_E5 with the `"rgb9e5"` format or `preferLowQuality`. Instances created with `codecs: false` only produce uncompressed textures, and do not display the attribution.
 - `SparkExternalTexture`, in `@ludicon/spark.js/three`, wraps the result of `encodeTexture` for three.js and destroys the GPU texture when it is disposed. Clones share the GPU texture, which is destroyed with the last one. three.js does not manage the resources behind a `THREE.ExternalTexture`.
 - The result of `SparkGL.encodeTexture` has a `destroy()` method that deletes the WebGL texture.
 - The three.js glTF plugin encodes textures with the wrap mode of their glTF sampler, so that the mipmaps of tiling textures are seamless.

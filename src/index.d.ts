@@ -32,9 +32,17 @@ export interface SparkCreateOptions {
   /**
    * Display the "Powered by spark.js" link that the EULA asks for in a corner of the page. Set it to
    * false if you display the attribution somewhere else, or your license waives it.
-   * @default true
+   * @default true, unless `codecs` is false
    */
   attribution?: boolean
+
+  /**
+   * Whether the Spark codecs can be used. When false, textures are never compressed: `compress`
+   * is false by default and cannot be true, no codec is loaded, and the attribution is not
+   * displayed.
+   * @default true
+   */
+  codecs?: boolean
 
   /**
    * Whether to preload all encoder pipelines or an array of format names to preload.
@@ -330,9 +338,17 @@ export interface SparkGLCreateOptions {
   /**
    * Display the "Powered by spark.js" link that the EULA asks for in a corner of the page. Set it to
    * false if you display the attribution somewhere else, or your license waives it.
-   * @default true
+   * @default true, unless `codecs` is false
    */
   attribution?: boolean
+
+  /**
+   * Whether the Spark codecs can be used. When false, textures are never compressed: `compress`
+   * is false by default and cannot be true, no codec is loaded, and the attribution is not
+   * displayed.
+   * @default true
+   */
+  codecs?: boolean
 
   /**
    * Whether to preload shader programs. Can be:

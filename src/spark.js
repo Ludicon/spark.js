@@ -12,6 +12,7 @@ import {
   resolveChannelCount,
   CHANNEL_MASKS,
   isUncompressedRequest,
+  withoutCodecs,
   resolveUncompressedHDR,
   SparkFormat
 } from "./utils.js"
@@ -261,6 +262,7 @@ function computeMipmapLayout(w, h, blockSize, levelCount) {
 class Spark {
   #device
   #supportedFormats
+  #codecs
   #supportsFloat16
   #useFragmentShader = false
   #compatibilityMode = false
@@ -299,7 +301,10 @@ class Spark {
    * @param {GPUDevice} device - WebGPU device.
    * @param {Object} options - Encoder options.
    * @param {boolean} options.preload - Whether to preload all encoder pipelines (false by default).
-   * @param {boolean} options.attribution - Whether to display the "Powered by spark.js" link in the page (true by default).
+   * @param {boolean} options.codecs - Whether the Spark codecs can be used (true by default). When false, textures are
+   *   never compressed, no codec is loaded, and the attribution is not displayed.
+   * @param {boolean} options.attribution - Whether to display the "Powered by spark.js" link in the page (true by default,
+   *   unless `codecs` is false).
    * @param {boolean|{minSize?: number, allocateMipmaps?: boolean}} options.cacheTempResources - Whether to cache temporary resources for reuse across encodeTexture calls (false by default). An object enables caching and hints how cached resources are allocated.
    * @param {boolean} options.verbose - Whether to enable verbose logging (false by default).
    * @returns {Promise<void>} Resolves when initialization is complete.
@@ -311,9 +316,10 @@ class Spark {
       options.preload ?? false,
       options.useTimestampQueries ?? false,
       options.verbose ?? false,
-      options.cacheTempResources ?? false
+      options.cacheTempResources ?? false,
+      options.codecs ?? true
     )
-    if (options.attribution !== false) showDefaultAttribution()
+    if (options.attribution ?? options.codecs !== false) showDefaultAttribution()
     return instance
   }
 
@@ -426,6 +432,7 @@ class Spark {
    */
   resolveFormat(options = {}) {
     assert(this.#device, "Spark is not initialized")
+    if (!this.#codecs) options = withoutCodecs(options)
     const formatOption = options.format ?? "rgb"
     if (formatOption == "auto") {
       throw new Error('resolveFormat does not support format "auto"; specify a channel mask such as "rgb" instead.')
@@ -543,7 +550,7 @@ class Spark {
 
         options.format = "auto"
         let format
-        if (options.compress === false) {
+        if (!this.#codecs || options.compress === false) {
           const channels = await this.#resolveUncompressedChannelCount(options, image)
           options.format = CHANNEL_MASKS[channels]
         } else {
@@ -652,6 +659,7 @@ class Spark {
    */
   async encodeTexture(source, options = {}) {
     assert(this.#device, "Spark is not initialized")
+    if (!this.#codecs) options = withoutCodecs(options)
 
     const isVideoFrame = typeof VideoFrame !== "undefined" && source instanceof VideoFrame
 
@@ -1366,7 +1374,7 @@ class Spark {
     return elapsedMilliseconds
   }
 
-  async #init(device, preload, useTimestampQueries, verbose, cacheTempResources) {
+  async #init(device, preload, useTimestampQueries, verbose, cacheTempResources, codecs) {
     assert(device, "device is required")
     assert(isWebGPU(device), "device is not a WebGPU device")
 
@@ -1381,7 +1389,8 @@ class Spark {
     // When supported, texture-compression-unaligned lifts the block alignment requirement.
     this.#supportsUnalignedTextures = device.features.has("texture-compression-unaligned")
 
-    this.#supportedFormats = detectWebGPUFormats(this.#device)
+    this.#codecs = codecs
+    this.#supportedFormats = codecs ? detectWebGPUFormats(this.#device) : new Set()
     this.#defaultSampler = this.#device.createSampler({
       magFilter: "linear",
       minFilter: "linear"

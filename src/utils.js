@@ -51,6 +51,14 @@ const FORMAT_CHANNEL_COUNT = {
 
 const isRGB9E5 = format => format === "rgb9e5" || format === "rgb9e5ufloat"
 
+/** The encode options of an instance created with `codecs: false`. */
+export function withoutCodecs(options) {
+  if (options.compress === true) {
+    throw new Error("compress: true is not available with codecs: false")
+  }
+  return { ...options, compress: false }
+}
+
 /** Whether the options ask for an uncompressed texture. The "rgb9e5" format has no codec. */
 export function isUncompressedRequest(options) {
   return options.compress === false || isRGB9E5(options.format)

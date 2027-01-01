@@ -12,6 +12,7 @@ import {
   resolveChannelCount,
   SparkFormat,
   isUncompressedRequest,
+  withoutCodecs,
   resolveUncompressedHDR
 } from "./utils.js"
 
@@ -344,6 +345,7 @@ function createProgram(gl, vertexShader, fragmentShader, validate) {
 export class SparkGL {
   #gl
   #supportedFormats
+  #codecs
   #programs = []
   #mipmapProgram = null // Promise of { program, uniforms }, see #loadMipmapProgram.
   #hdrMipmapProgram = null // The same for float textures.
@@ -384,7 +386,8 @@ export class SparkGL {
     this.#cacheTempResources = cache.enabled
     this.#cacheMinSize = Math.min(cache.minSize, gl.getParameter(gl.MAX_TEXTURE_SIZE))
     this.#cacheAllocateMipmaps = cache.allocateMipmaps
-    this.#supportedFormats = detectWebGLFormats(gl, this.#verbose)
+    this.#codecs = options.codecs ?? true
+    this.#supportedFormats = this.#codecs ? detectWebGLFormats(gl, this.#verbose) : new Set()
 
     // Handle preload option
     if (options.preload) {
@@ -445,14 +448,17 @@ export class SparkGL {
    * @param {WebGL2RenderingContext} gl - WebGL2 context.
    * @param {Object} options - Encoder options.
    * @param {boolean|string[]} options.preload - Whether to preload all encoder pipelines, or an array of format names to preload (false by default).
-   * @param {boolean} options.attribution - Whether to display the "Powered by spark.js" link in the page (true by default).
+   * @param {boolean} options.codecs - Whether the Spark codecs can be used (true by default). When false, textures are
+   *   never compressed, no codec is loaded, and the attribution is not displayed.
+   * @param {boolean} options.attribution - Whether to display the "Powered by spark.js" link in the page (true by default,
+   *   unless `codecs` is false).
    * @param {boolean} options.verbose - Whether to enable verbose logging (false by default).
    * @param {boolean} options.cacheTempResources - Whether to cache temporary resources for reuse across encodeTexture calls (false by default).
    * @returns {SparkGL} A new SparkGL instance.
    */
   static create(gl, options = {}) {
     const instance = new SparkGL(gl, options)
-    if (options.attribution !== false) showDefaultAttribution()
+    if (options.attribution ?? options.codecs !== false) showDefaultAttribution()
     return instance
   }
 
@@ -529,6 +535,7 @@ export class SparkGL {
    *          The WebGL internal format, the Spark format name, whether it is sRGB, and the bytes per 4x4 block.
    */
   resolveFormat(options = {}) {
+    if (!this.#codecs) options = withoutCodecs(options)
     const formatOption = options.format ?? "rgb"
     if (isUncompressedRequest(options)) {
       const channels = this.#resolveUncompressedChannelCount(options)
@@ -1189,6 +1196,7 @@ export class SparkGL {
   }
 
   async encodeTexture(image, options = {}) {
+    if (!this.#codecs) options = withoutCodecs(options)
     const gl = this.#gl
 
     // Decode raw byte sources (URLs, Blobs) and recurse so we can close the resulting image

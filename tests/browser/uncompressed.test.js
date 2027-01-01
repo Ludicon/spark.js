@@ -1,5 +1,5 @@
 // Tests of the compress: false path.
-import { Spark, SparkGL } from "../../src/index.js"
+import { Spark, SparkGL, showAttribution } from "../../src/index.js"
 import { test, assert, skip, boxNextLevel } from "../harness.js"
 import { trackGL } from "../gl-tracker.js"
 
@@ -600,3 +600,61 @@ for (const cacheTempResources of [false, true]) {
     await spark.dispose()
   })
 }
+
+const badges = () => document.querySelectorAll('a[href="https://ludicon.com/sparkjs/"]').length
+
+test("Spark: codecs: false only produces uncompressed textures, without attribution", async () => {
+  showAttribution().remove() // Remove the ones of earlier tests.
+  const device = await createDevice()
+  const spark = await Spark.create(device, { codecs: false, preload: true })
+  assert.equal(badges(), 0, "a badge was shown")
+  assert.equal(spark.getSupportedFormats().length, 0)
+
+  for (const [options, format] of [
+    [{}, "rgba8unorm"],
+    [{ format: "bc7-rgb" }, "rgba8unorm"],
+    [{ format: "r", compress: false }, "r8unorm"],
+    [{ hdr: true }, "rgba16float"],
+    [{ format: "rgb9e5" }, "rgb9e5ufloat"]
+  ]) {
+    const label = JSON.stringify(options)
+    const original = { ...options }
+    const texture = await spark.encodeTexture(await makeImage(), options)
+    assert.equal(texture.format, format, label)
+    assert.equal(spark.resolveFormat(options).format, format, label)
+    assert.equal(JSON.stringify(options), JSON.stringify(original), "the options were modified")
+    texture.destroy()
+  }
+
+  const preferred = await spark.selectPreferredOptions(await makeImage())
+  const texture = await spark.encodeTexture(await makeImage(), preferred)
+  assert.ok(/8unorm/.test(texture.format), texture.format)
+  texture.destroy()
+
+  await assert.rejects(spark.encodeTexture(await makeImage(), { compress: true }), /codecs: false/)
+  let thrown
+  try {
+    spark.resolveFormat({ compress: true })
+  } catch (error) {
+    thrown = error
+  }
+  assert.ok(/codecs: false/.test(thrown?.message), "resolveFormat accepted compress: true")
+  spark.dispose()
+  device.destroy()
+})
+
+test("SparkGL: codecs: false only produces uncompressed textures, without attribution", async () => {
+  const gl = new OffscreenCanvas(4, 4).getContext("webgl2")
+  if (!gl) skip("WebGL2 not available")
+  showAttribution().remove()
+  const spark = SparkGL.create(gl, { codecs: false, preload: true })
+  assert.equal(badges(), 0, "a badge was shown")
+  assert.equal(spark.getSupportedFormats().length, 0)
+
+  const result = await spark.encodeTexture(await makeImage(), { format: "rgb", mips: true })
+  assert.equal(result.format, gl.RGBA8)
+  assert.equal(spark.resolveFormat().format, gl.RGBA8)
+  result.destroy()
+  await assert.rejects(spark.encodeTexture(await makeImage(), { compress: true }), /codecs: false/)
+  await spark.dispose()
+})

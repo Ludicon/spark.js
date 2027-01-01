@@ -66,7 +66,8 @@ Creates a new `Spark` instance for WebGPU.
   - `preload` (`boolean` or `string[]`, default: `false`) - Whether to preload all or a subset of the encoder pipelines. Pipelines that are not preloaded are compiled on-demand when first used.
   - `cacheTempResources` (`boolean` or `object`, default: `false`) - Whether to cache temporary resources for reuse across `encodeTexture` calls. Cached resources grow to fit the largest encode and are freed by `freeTempResources()` or `dispose()`. Improves performance when encoding multiple textures. Pass an object to enable caching and control the allocation (see [Resource Caching](#resource-caching)).
   - `verbose` (`boolean`, default: `false`) - Enable verbose logging for debugging.
-  - `attribution` (`boolean`, default: `true`) - Display the "Powered by spark.js" link that the [EULA](https://ludicon.com/sparkjs/eula.html) asks for. See [Attribution](README.md#attribution).
+  - `codecs` (`boolean`, default: `true`) - Whether the Spark codecs can be used. When `false`, textures are never compressed: `compress` is `false` by default and passing `true` throws, no codec is loaded, and the attribution is not displayed.
+  - `attribution` (`boolean`, default: same as `codecs`) - Display the "Powered by spark.js" link that the [EULA](https://ludicon.com/sparkjs/eula.html) asks for. See [Attribution](README.md#attribution).
   - `useTimestampQueries` (`boolean`, default: `false`) - Enable GPU timestamp queries for performance profiling (requires `timestamp-query` feature and enabling unsafe WebGPU features in the browser).
 
 **Returns:** `Promise<Spark>` - Initialized `Spark` instance.
@@ -110,7 +111,8 @@ Creates a new `SparkGL` instance for WebGL2.
     - `string[]` - Array of format names to preload (e.g., `["bc7", "astc"]`)
   - `cacheTempResources` (`boolean` or `object`, default: `false`) - Whether to cache temporary resources for reuse across `encodeTexture` calls. Cached resources grow to fit the largest encode and are freed by `freeTempResources()` or `dispose()`. Improves performance when encoding multiple textures. Pass an object to enable caching and control the allocation (see [Resource Caching](#resource-caching)).
   - `verbose` (`boolean`, default: `false`) - Enable verbose logging for debugging.
-  - `attribution` (`boolean`, default: `true`) - Display the "Powered by spark.js" link that the [EULA](https://ludicon.com/sparkjs/eula.html) asks for. See [Attribution](README.md#attribution).
+  - `codecs` (`boolean`, default: `true`) - Whether the Spark codecs can be used. When `false`, textures are never compressed: `compress` is `false` by default and passing `true` throws, no codec is loaded, and the attribution is not displayed.
+  - `attribution` (`boolean`, default: same as `codecs`) - Display the "Powered by spark.js" link that the [EULA](https://ludicon.com/sparkjs/eula.html) asks for. See [Attribution](README.md#attribution).
   - `validateShaders` (`boolean`, default: `false`) - Enable WebGL shader validation. Only enable thsi for debuggigng, as it disables async shader compilation.
 
 **Returns:** `SparkGL` - Initialized `SparkGL` instance.
