@@ -20,6 +20,6 @@ export default [
     }
   },
   {
-    ignores: ["dist/", "node_modules/", "examples/libs/"]
+    ignores: ["dist/", "dist-examples/", "node_modules/", "examples/libs/"]
   }
 ]
