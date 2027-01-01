@@ -740,16 +740,9 @@ class Spark {
     // @@ We could potentially use a smaller format if the compressed format has fewer channels.
     const inputFormat = options.input_bgra ? "bgra8unorm" : "rgba8unorm"
 
+    // Both view formats are always requested, since a cached texture may be reused by an encode in the other color space.
     // Compatibility mode forbits multi-format views, so we do not alias and rely on sRGBManual in the shader.
-    const inputViewFormats = this.#compatibilityMode
-      ? undefined
-      : options.input_bgra
-        ? srgb
-          ? ["bgra8unorm", "bgra8unorm-srgb"]
-          : ["bgra8unorm"]
-        : srgb
-          ? ["rgba8unorm", "rgba8unorm-srgb"]
-          : ["rgba8unorm"]
+    const inputViewFormats = this.#compatibilityMode ? undefined : [inputFormat, `${inputFormat}-srgb`]
 
     const needsProcessing = options.flipY || width != srcWidth || height != srcHeight
 
