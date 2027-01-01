@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `SparkExternalTexture`, in `@ludicon/spark.js/three`, wraps the result of `encodeTexture` for three.js and destroys the GPU texture when it is disposed. Clones share the GPU texture, which is destroyed with the last one. three.js does not manage the resources behind a `THREE.ExternalTexture`.
 - The result of `SparkGL.encodeTexture` has a `destroy()` method that deletes the WebGL texture.
+- The three.js glTF plugin encodes textures with the wrap mode of their glTF sampler, so that the mipmaps of tiling textures are seamless.
 - `outputLayer` option to encode into a layer of a texture array or a face of a cube map, in both `Spark` and `SparkGL`. (#57)
 - `outputOrigin` option to encode into a rectangle of the output texture, to fill texture atlases such as the page cache of a virtual texture, in both `Spark` and `SparkGL`.
 - `wrap` option (`"clamp"`, `"repeat"` or `"mirror"`) to control how the `"sharp"` mipmap filter treats the edges of the image, so that tiling textures get seamless mips. It works in both `Spark` and `SparkGL`.
