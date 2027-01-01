@@ -145,6 +145,15 @@ export interface SparkEncodeOptions {
   srgb?: boolean
 
   /**
+   * Whether to encode the image in an HDR format: BC6H (unsigned) or ASTC 4x4 HDR, depending on device support.
+   * Only RGB is supported; alpha is ignored and `srgb` has no effect. Mipmaps are generated in rgba16float
+   * with a box filter. The "hdr" format and explicit "bc6h" and "astc-4x4-hdr-rgb" formats imply HDR.
+   * Resizing, flipping, or generating mipmaps of rgba32float sources requires "float32-filterable".
+   * @default false
+   */
+  hdr?: boolean
+
+  /**
    * Whether to interpret the image as a normal map.
    * This affects automatic format selection favoring the use of "bc5" and "eac-rg" formats.
    * @default false
@@ -492,6 +501,7 @@ export interface SparkResolveFormatOptions {
   format?: string
   preferLowQuality?: boolean
   srgb?: boolean
+  hdr?: boolean
 }
 
 export interface SparkResolvedFormat {

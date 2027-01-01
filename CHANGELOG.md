@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The textures that the three.js glTF plugin (`registerSparkLoader`, `createSparkPlugins`) creates are released when they are disposed, instead of leaking in `SparkGL` and being destroyed under their clones in `Spark`.
 - `Spark` with `cacheTempResources` failed to encode an sRGB texture after a linear one of the same size.
+- `Spark` with `cacheTempResources` failed to encode an image after a flipped or resized one of the same size.
 - `SparkGL` averaged sRGB mipmaps in gamma space, which made them too dark. They are now filtered in linear space, like in `Spark`. (#58)
 - `SparkGL` no longer stalls the GPU while saving the GL state: it uses `gl.isEnabled` instead of `gl.getParameter`.
 
