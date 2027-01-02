@@ -18,6 +18,16 @@ const WrapMode = {
   10497: "repeat"
 }
 
+// The three.js formats of the uncompressed WebGL textures. Compressed formats match the GL constants.
+const UncompressedFormats = {
+  0x8229: THREE.RedFormat, // R8
+  0x822b: THREE.RGFormat, // RG8
+  0x8058: THREE.RGBAFormat, // RGBA8
+  0x881a: THREE.RGBAFormat, // RGBA16F
+  0x8c3d: THREE.RGBFormat, // RGB9_E5
+  0x8c43: THREE.RGBAFormat // SRGB8_ALPHA8
+}
+
 let warnedAboutWrapModes = false // Warn only once, applications may load many models.
 
 export class GLTFSparkPlugin {
@@ -203,22 +213,28 @@ class SparkLoader extends THREE.TextureLoader {
     const normal = this.options.normal // this.format == "rg"
 
     this.spark
-      .encodeTexture(url, { format, srgb, mips, normal, wrap: this.options.wrap, preferLowQuality: this.options.preferLowQuality })
+      .encodeTexture(url, {
+        format,
+        srgb,
+        mips,
+        normal,
+        wrap: this.options.wrap,
+        preferLowQuality: this.options.preferLowQuality,
+        compress: this.options.compress
+      })
       .then(textureObject => {
         // Spark returns a GPUTexture, SparkGL an object with a .texture property. The external texture
         // destroys it when it is disposed.
         const isWebGL = textureObject.texture !== undefined
         const texture = new SparkExternalTexture(textureObject)
         if (isWebGL) {
-          texture.format = textureObject.format
+          texture.format = UncompressedFormats[textureObject.format] ?? textureObject.format
           texture.userData.byteLength = textureObject.byteLength
         }
         if (this.format == "rg" && "NormalRGPacking" in THREE) {
           // This is not understood by stock three.js
           // texture.userData.unpackNormal = THREE.NormalRGPacking
-          if (isWebGL) {
-            texture.format = textureObject.format
-          } else {
+          if (!isWebGL) {
             if (texture.format == "bc5-rg-unorm") texture.format = THREE.RED_GREEN_RGTC2_Format
             else if (texture.format == "eac-rg11unorm") texture.format = THREE.RG11_EAC_Format
             else texture.format = THREE.RGFormat

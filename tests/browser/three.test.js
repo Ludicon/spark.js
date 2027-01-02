@@ -161,3 +161,49 @@ test("glTF plugin: the textures have the wrap mode of their sampler", async () =
 
   await spark.dispose()
 })
+
+// A failed encode falls back to THREE.TextureLoader, so check that the textures come from Spark.
+test("glTF plugin: compress false makes uncompressed textures", async () => {
+  const gl = new OffscreenCanvas(4, 4).getContext("webgl2")
+  if (!gl) skip("WebGL2 not available")
+  const spark = SparkGL.create(gl)
+
+  // Distinct images, GLTFLoader shares the texture of images with the same URI.
+  const canvas = new OffscreenCanvas(16, 16)
+  const images = ["red", "blue"].map(color => {
+    const ctx = canvas.getContext("2d")
+    ctx.fillStyle = color
+    ctx.fillRect(0, 0, 16, 16)
+    return canvas.transferToImageBitmap()
+  })
+  const uris = await Promise.all(
+    images.map(async image => {
+      const copy = new OffscreenCanvas(16, 16)
+      copy.getContext("2d").drawImage(image, 0, 0)
+      const blob = await copy.convertToBlob()
+      return new Promise(resolve => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result)
+        reader.readAsDataURL(blob)
+      })
+    })
+  )
+  const json = {
+    asset: { version: "2.0" },
+    images: uris.map(uri => ({ uri })),
+    textures: [{ source: 0 }, { source: 1 }],
+    materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } }, occlusionTexture: { index: 1 } }]
+  }
+
+  const loader = new GLTFLoader()
+  registerSparkLoader(loader, spark, { compress: false })
+  const gltf = await loader.parseAsync(JSON.stringify(json), "")
+  const textures = await Promise.all([0, 1].map(i => gltf.parser.getDependency("texture", i)))
+
+  for (const [i, internalFormat] of [gl.SRGB8_ALPHA8, gl.R8].entries()) {
+    assert.ok(textures[i].isExternalTexture, `texture ${i} was not loaded by Spark`)
+    assert.equal(textures[i].result.format, internalFormat, `format of texture ${i}`)
+    textures[i].dispose()
+  }
+  await spark.dispose()
+})

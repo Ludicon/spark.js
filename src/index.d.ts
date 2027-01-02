@@ -32,9 +32,17 @@ export interface SparkCreateOptions {
   /**
    * Display the "Powered by spark.js" link that the EULA asks for in a corner of the page. Set it to
    * false if you display the attribution somewhere else, or your license waives it.
-   * @default true
+   * @default true, unless `codecs` is false
    */
   attribution?: boolean
+
+  /**
+   * Whether the Spark codecs can be used. When false, textures are never compressed: `compress`
+   * is false by default and cannot be true, no codec is loaded, and the attribution is not
+   * displayed.
+   * @default true
+   */
+  codecs?: boolean
 
   /**
    * Whether to preload all encoder pipelines or an array of format names to preload.
@@ -85,6 +93,15 @@ export interface SparkEncodeOptions {
    * @default false
    */
   preferLowQuality?: boolean
+
+  /**
+   * Set to false to skip the Spark codecs and produce an uncompressed R8, RG8 or RGBA8 texture,
+   * according to the channels of `format`. The image is not resized, and generated mip chains go
+   * down to 1x1. With `hdr` the texture is RGBA16F, or RGB9_E5 with `preferLowQuality` and "rgb".
+   * The "rgb9e5" format implies both `compress: false` and `hdr`.
+   * @default true
+   */
+  compress?: boolean
 
   /**
    * Whether to generate mipmaps.
@@ -321,9 +338,17 @@ export interface SparkGLCreateOptions {
   /**
    * Display the "Powered by spark.js" link that the EULA asks for in a corner of the page. Set it to
    * false if you display the attribution somewhere else, or your license waives it.
-   * @default true
+   * @default true, unless `codecs` is false
    */
   attribution?: boolean
+
+  /**
+   * Whether the Spark codecs can be used. When false, textures are never compressed: `compress`
+   * is false by default and cannot be true, no codec is loaded, and the attribution is not
+   * displayed.
+   * @default true
+   */
+  codecs?: boolean
 
   /**
    * Whether to preload shader programs. Can be:
@@ -498,6 +523,7 @@ export class SparkGL {
 export default Spark
 
 export interface SparkResolveFormatOptions {
+  compress?: boolean
   format?: string
   preferLowQuality?: boolean
   srgb?: boolean

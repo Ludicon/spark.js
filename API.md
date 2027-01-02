@@ -66,7 +66,8 @@ Creates a new `Spark` instance for WebGPU.
   - `preload` (`boolean` or `string[]`, default: `false`) - Whether to preload all or a subset of the encoder pipelines. Pipelines that are not preloaded are compiled on-demand when first used.
   - `cacheTempResources` (`boolean` or `object`, default: `false`) - Whether to cache temporary resources for reuse across `encodeTexture` calls. Cached resources grow to fit the largest encode and are freed by `freeTempResources()` or `dispose()`. Improves performance when encoding multiple textures. Pass an object to enable caching and control the allocation (see [Resource Caching](#resource-caching)).
   - `verbose` (`boolean`, default: `false`) - Enable verbose logging for debugging.
-  - `attribution` (`boolean`, default: `true`) - Display the "Powered by spark.js" link that the [EULA](https://ludicon.com/sparkjs/eula.html) asks for. See [Attribution](README.md#attribution).
+  - `codecs` (`boolean`, default: `true`) - Whether the Spark codecs can be used. When `false`, textures are never compressed: `compress` is `false` by default and passing `true` throws, no codec is loaded, and the attribution is not displayed.
+  - `attribution` (`boolean`, default: same as `codecs`) - Display the "Powered by spark.js" link that the [EULA](https://ludicon.com/sparkjs/eula.html) asks for. See [Attribution](README.md#attribution).
   - `useTimestampQueries` (`boolean`, default: `false`) - Enable GPU timestamp queries for performance profiling (requires `timestamp-query` feature and enabling unsafe WebGPU features in the browser).
 
 **Returns:** `Promise<Spark>` - Initialized `Spark` instance.
@@ -110,7 +111,8 @@ Creates a new `SparkGL` instance for WebGL2.
     - `string[]` - Array of format names to preload (e.g., `["bc7", "astc"]`)
   - `cacheTempResources` (`boolean` or `object`, default: `false`) - Whether to cache temporary resources for reuse across `encodeTexture` calls. Cached resources grow to fit the largest encode and are freed by `freeTempResources()` or `dispose()`. Improves performance when encoding multiple textures. Pass an object to enable caching and control the allocation (see [Resource Caching](#resource-caching)).
   - `verbose` (`boolean`, default: `false`) - Enable verbose logging for debugging.
-  - `attribution` (`boolean`, default: `true`) - Display the "Powered by spark.js" link that the [EULA](https://ludicon.com/sparkjs/eula.html) asks for. See [Attribution](README.md#attribution).
+  - `codecs` (`boolean`, default: `true`) - Whether the Spark codecs can be used. When `false`, textures are never compressed: `compress` is `false` by default and passing `true` throws, no codec is loaded, and the attribution is not displayed.
+  - `attribution` (`boolean`, default: same as `codecs`) - Display the "Powered by spark.js" link that the [EULA](https://ludicon.com/sparkjs/eula.html) asks for. See [Attribution](README.md#attribution).
   - `validateShaders` (`boolean`, default: `false`) - Enable WebGL shader validation. Only enable thsi for debuggigng, as it disables async shader compilation.
 
 **Returns:** `SparkGL` - Initialized `SparkGL` instance.
@@ -150,6 +152,11 @@ Loads an image and encodes it to a compressed GPU texture.
     - **Auto-detect**: `"auto"` - Analyzes image to determine the channel count. This is available in WebGPU only and has some overhead. It's always recommended to specify the format through one of the other methods.
 
     Default: `rgb`.
+
+  - **`compress`** (`boolean`, default: `true`)
+    Set to `false` to skip the Spark codecs and produce an uncompressed `r8unorm`, `rg8unorm` or `rgba8unorm` texture (R8, RG8 or RGBA8 in WebGL), according to the channels of `format`. `"rgb"` is stored as RGBA and keeps the alpha of the source. The image is not resized to a multiple of 4, and generated mip chains go down to 1x1. Writing into a caller's `r8unorm` or `rg8unorm` `GPUTexture` requires `RENDER_ATTACHMENT` usage.
+
+    With `hdr`, the texture is `rgba16float` (`rgb` or `rgba`; alpha is preserved). `preferLowQuality` with `rgb` selects `rgb9e5ufloat` instead, at half the memory. The `"rgb9e5"` format selects it too, and implies both `hdr` and `compress: false`. sRGB source textures are decoded to linear. In WebGL, mipmaps, `rgb9e5` and `WebGLTexture` inputs require `EXT_color_buffer_float`. In WebGPU, `rgba32float` sources require `float32-filterable` when they are converted, and `rgb9e5` is limited by `maxStorageBufferBindingSize` (8192x4096 by default).
 
   - **`preferLowQuality`** (`boolean`)
     Hint for the automatic format selector. When the input format is `"rgb"` it chooses 8 bit per block formats like `"bc1"` or `"etc2"` instead of `"bc7"` or `"astc"`. Default: `false`.

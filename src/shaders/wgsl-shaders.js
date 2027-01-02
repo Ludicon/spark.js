@@ -1,5 +1,6 @@
 // WebGPU shaders - lazy dynamic imports for tree-shaking AND runtime efficiency
 export default {
+  "rgb9e5.wgsl": () => import("./rgb9e5.wgsl?raw").then(m => m.default),
   "spark_astc_hdr_rgb.wgsl": () => import("./spark_astc_hdr_rgb.wgsl?raw").then(m => m.default),
   "spark_astc_rgb.wgsl": () => import("./spark_astc_rgb.wgsl?raw").then(m => m.default),
   "spark_astc_rgba.wgsl": () => import("./spark_astc_rgba.wgsl?raw").then(m => m.default),

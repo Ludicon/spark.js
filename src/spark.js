@@ -9,6 +9,11 @@ import {
   resolveOutputTexture,
   resolveMipmapCount,
   fullMipmapCount,
+  resolveChannelCount,
+  CHANNEL_MASKS,
+  isUncompressedRequest,
+  withoutCodecs,
+  resolveUncompressedHDR,
   SparkFormat
 } from "./utils.js"
 import { showDefaultAttribution } from "./attribution.js"
@@ -101,7 +106,7 @@ const SparkFormatMap = Object.freeze({
   "eac-rg11unorm": SparkFormat.EAC_RG,
   "astc-4x4-unorm": SparkFormat.ASTC_4x4_RGBA,
   "astc-4x4-unorm-srgb": SparkFormat.ASTC_4x4_RGBA,
-  "astc-4x4-ufloat": SparkFormat.ASTC_4x4_HDR_RGB,
+  "astc-4x4-ufloat": SparkFormat.ASTC_4x4_HDR_RGB
 })
 
 const SparkWebGPUFormats = [
@@ -133,6 +138,23 @@ const SparkFormatIsRGB = [
   /* 10 */ true, // BC7_RGB
   /* 11 */ true // BC7_RGBA
 ]
+
+// Output formats when `compress` is false. There is no three channel format, so rgb is stored as rgba.
+const UncompressedFormats = [null, "r8unorm", "rg8unorm", "rgba8unorm", "rgba8unorm"]
+const UncompressedFormatName = [null, "r8", "rg8", "rgba8", "rgba8"]
+
+function uncompressedFormat(options, channels) {
+  const { hdr, packed } = resolveUncompressedHDR(options, channels)
+  if (hdr) {
+    const format = packed ? "rgb9e5ufloat" : "rgba16float"
+    return { format, sparkFormat: packed ? "rgb9e5" : "rgba16f", hdr, packed, srgb: false, texelSize: packed ? 4 : 8 }
+  }
+  const srgb = channels >= 3 && Boolean(options.srgb || options.format?.endsWith("srgb"))
+  const format = UncompressedFormats[channels] + (srgb ? "-srgb" : "")
+  return { format, sparkFormat: UncompressedFormatName[channels], hdr, packed, srgb, texelSize: channels == 3 ? 4 : channels }
+}
+
+const baseFormat = format => format.replace(/-srgb$/, "")
 
 function isFormatRGB(format) {
   return SparkFormatIsRGB[format]
@@ -208,7 +230,8 @@ const BYTES_PER_ROW_ALIGNMENT = 256
 // be recorded before the command buffer is submitted. Slots are spaced by the device's
 // minUniformBufferOffsetAlignment; Params itself is 8 bytes.
 const UNIFORM_SLOT_SIZE = 8
-const UNIFORM_SLOT_COUNT = 16 // Enough for a 16384x16384 texture with a full mip chain.
+const UNIFORM_SLOT_COUNT = 17 // Enough for a 16384x16384 texture with a full mip chain, plus the blit slot.
+const BLIT_UNIFORM_SLOT = 16
 
 // Let's not waste time generating mips below this size:
 // Lay out `levelCount` mip levels of a w x h texture in the output buffer.
@@ -239,6 +262,7 @@ function computeMipmapLayout(w, h, blockSize, levelCount) {
 class Spark {
   #device
   #supportedFormats
+  #codecs
   #supportsFloat16
   #useFragmentShader = false
   #compatibilityMode = false
@@ -250,6 +274,9 @@ class Spark {
   #flipYPipeline
   #hdrUtilPipelines = null // rgba16float variants: { mipmap, resize, flipY }, created on first HDR encode
   #detectChannelCountPipeline
+  #utilsModule
+  #blitPipelines = new Map()
+  #packPipeline = null // Promise, created on the first rgb9e5 encode.
 
   #defaultSampler
   #wrapSamplers // Samplers used by the sharp mipmap filter, indexed by wrap mode.
@@ -274,7 +301,10 @@ class Spark {
    * @param {GPUDevice} device - WebGPU device.
    * @param {Object} options - Encoder options.
    * @param {boolean} options.preload - Whether to preload all encoder pipelines (false by default).
-   * @param {boolean} options.attribution - Whether to display the "Powered by spark.js" link in the page (true by default).
+   * @param {boolean} options.codecs - Whether the Spark codecs can be used (true by default). When false, textures are
+   *   never compressed, no codec is loaded, and the attribution is not displayed.
+   * @param {boolean} options.attribution - Whether to display the "Powered by spark.js" link in the page (true by default,
+   *   unless `codecs` is false).
    * @param {boolean|{minSize?: number, allocateMipmaps?: boolean}} options.cacheTempResources - Whether to cache temporary resources for reuse across encodeTexture calls (false by default). An object enables caching and hints how cached resources are allocated.
    * @param {boolean} options.verbose - Whether to enable verbose logging (false by default).
    * @returns {Promise<void>} Resolves when initialization is complete.
@@ -286,15 +316,18 @@ class Spark {
       options.preload ?? false,
       options.useTimestampQueries ?? false,
       options.verbose ?? false,
-      options.cacheTempResources ?? false
+      options.cacheTempResources ?? false,
+      options.codecs ?? true
     )
-    if (options.attribution !== false) showDefaultAttribution()
+    if (options.attribution ?? options.codecs !== false) showDefaultAttribution()
     return instance
   }
 
   dispose() {
     // Pipelines and samplers are not destroyable in WebGPU; drop references and let GC reclaim them.
     this.#pipelines = []
+    this.#blitPipelines.clear()
+    this.#packPipeline = null
 
     this.#uniformBuffer.destroy()
     if (this.#querySet) {
@@ -399,9 +432,18 @@ class Spark {
    */
   resolveFormat(options = {}) {
     assert(this.#device, "Spark is not initialized")
+    if (!this.#codecs) options = withoutCodecs(options)
     const formatOption = options.format ?? "rgb"
     if (formatOption == "auto") {
       throw new Error('resolveFormat does not support format "auto"; specify a channel mask such as "rgb" instead.')
+    }
+    if (isUncompressedRequest(options)) {
+      const channels = resolveChannelCount(formatOption, SparkFormatMap)
+      if (channels === undefined) {
+        throw new Error(`Unsupported format: ${formatOption}`)
+      }
+      const { format, sparkFormat, srgb, texelSize } = uncompressedFormat(options, channels)
+      return { format, sparkFormat, srgb, blockSize: 16 * texelSize }
     }
     const format = this.#getPreferredFormat(formatOption, options.preferLowQuality, !!options.hdr)
     if (format === undefined) {
@@ -507,16 +549,21 @@ class Spark {
         }
 
         options.format = "auto"
-        const format = await this.#getBestMatchingFormat(options, image)
-
-        options.format = SparkFormatName[format]
+        let format
+        if (!this.#codecs || options.compress === false) {
+          const channels = await this.#resolveUncompressedChannelCount(options, image)
+          options.format = CHANNEL_MASKS[channels]
+        } else {
+          format = await this.#getBestMatchingFormat(options, image)
+          options.format = SparkFormatName[format]
+        }
 
         // Set srgb flag automatically.
         if (image instanceof GPUTexture) {
           if (image.format.endsWith("-srgb")) options.srgb = true
         }
 
-        if (format == SparkFormat.EAC_RG || format == SparkFormat.BC5_RG) {
+        if (options.format == "rg" || format == SparkFormat.EAC_RG || format == SparkFormat.BC5_RG) {
           // Assume it's a normal map.
           options.normal = true
         }
@@ -546,6 +593,11 @@ class Spark {
    *            form such as "bc7" or "astc". Note: only 4x4 LDR formats are supported.
    *          - "auto" to analyze the input texture and detect the required channels.
    *            This has some overhead, so specifying a format explicitly is preferred.
+   *
+   * @param {boolean} [options.compress=true]
+   *        Set to false to skip the Spark codecs and produce an uncompressed r8unorm, rg8unorm or
+   *        rgba8unorm texture, according to the channels of `format`. The image is not resized, and
+   *        generated mip chains go down to 1x1.
    *
    * @param {boolean} [options.mips=false] | [options.generateMipmaps=false]
    *        Whether to generate mipmaps.
@@ -607,6 +659,7 @@ class Spark {
    */
   async encodeTexture(source, options = {}) {
     assert(this.#device, "Spark is not initialized")
+    if (!this.#codecs) options = withoutCodecs(options)
 
     const isVideoFrame = typeof VideoFrame !== "undefined" && source instanceof VideoFrame
 
@@ -652,6 +705,10 @@ class Spark {
     // VideoFrame uses displayWidth/displayHeight instead of width/height.
     const srcWidth = image.displayWidth ?? image.width
     const srcHeight = image.displayHeight ?? image.height
+
+    if (isUncompressedRequest(options)) {
+      return this.#encodeUncompressed(image, options, srcWidth, srcHeight)
+    }
 
     const format = await this.#getBestMatchingFormat(options, image)
 
@@ -721,20 +778,13 @@ class Spark {
     // an additional copy. This may still be faster than allocating a texture, but would consume more memory. Also, ideally we could use
     // a single temporary texture that is reused for all texture uploads, and resized/freed as needed.
 
-    let inputUsage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
-    if (this.#useFragmentShader) {
-      inputUsage |= GPUTextureUsage.RENDER_ATTACHMENT
-    } else {
-      inputUsage |= GPUTextureUsage.STORAGE_BINDING
-    }
+    let inputUsage = this.#inputTextureUsage()
 
     // @@ We could potentially use a smaller format if the compressed format has fewer channels.
     // HDR input is always converted to rgba16float, which has enough range and precision for the HDR encoders.
     const inputFormat = hdr ? "rgba16float" : options.input_bgra ? "bgra8unorm" : "rgba8unorm"
 
-    // Both view formats are always requested, since a cached texture may be reused by an encode in the other color space.
-    // Compatibility mode forbits multi-format views, so we do not alias and rely on sRGBManual in the shader.
-    const inputViewFormats = this.#compatibilityMode || hdr ? undefined : [inputFormat, `${inputFormat}-srgb`]
+    const inputViewFormats = this.#viewFormats(inputFormat)
 
     // Float textures cannot be copied to a texture of a different format, so convert them in the process pass.
     const needsFormatConversion = hdr && image instanceof GPUTexture && generateMipmaps && image.format != inputFormat
@@ -759,39 +809,7 @@ class Spark {
     let inputTexture
 
     if (needsProcessing || !(image instanceof GPUTexture && !generateMipmaps)) {
-      // Create or reuse input texture. A cached texture is only reused when it has exactly the
-      // same size as the image: the mipmap and encoder shaders size themselves from the texture
-      // (edge blocks and mip filters fetch past the image extent), so a larger texture would
-      // bleed the previous image into the result. See https://github.com/Ludicon/spark.js/issues/42.
-      // It also needs every usage of this encode. Extra usages are fine.
-      const needsRealloc =
-        !this.#cacheTempResources ||
-        !this.#cachedInputTexture ||
-        this.#cachedInputTexture.width !== width ||
-        this.#cachedInputTexture.height !== height ||
-        this.#cachedInputTexture.format != inputFormat ||
-        (this.#cachedInputTexture.usage & inputUsage) !== inputUsage ||
-        this.#cachedInputTexture.mipLevelCount < encodedMipmapCount
-
-      if (this.#cacheTempResources && this.#cachedInputTexture && !needsRealloc) {
-        inputTexture = this.#cachedInputTexture
-      } else {
-        if (this.#cacheTempResources && this.#cachedInputTexture) {
-          this.#cachedInputTexture.destroy()
-        }
-        // When caching, honor the mipmap allocation hint (minSize does not apply, see above).
-        const allocMipLevelCount = Math.max(encodedMipmapCount, this.#cacheAllocateMipmaps ? fullMipmapCount(width, height) : 1)
-        inputTexture = this.#device.createTexture({
-          size: [width, height, 1],
-          mipLevelCount: allocMipLevelCount,
-          format: inputFormat,
-          usage: inputUsage,
-          ...(inputViewFormats ? { viewFormats: inputViewFormats } : {})
-        })
-        if (this.#cacheTempResources) {
-          this.#cachedInputTexture = inputTexture
-        }
-      }
+      inputTexture = this.#acquireInputTexture(width, height, encodedMipmapCount, inputFormat, inputUsage)
     }
 
     let tmpTexture
@@ -1001,6 +1019,309 @@ class Spark {
     return outputTexture
   }
 
+  // Both view formats are always requested, since a cached texture may be reused by an encode in the other color space.
+  // Compatibility mode forbits multi-format views, so we do not alias and rely on sRGBManual in the shader.
+  #viewFormats(format) {
+    return this.#compatibilityMode || format.endsWith("float") ? undefined : [format, `${format}-srgb`]
+  }
+
+  // Usage of the texture that holds the source image and its mipmaps.
+  #inputTextureUsage() {
+    const usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+    return usage | (this.#useFragmentShader ? GPUTextureUsage.RENDER_ATTACHMENT : GPUTextureUsage.STORAGE_BINDING)
+  }
+
+  // Create or reuse the input texture. A cached texture is only reused when it has exactly the
+  // same size as the image: the mipmap and encoder shaders size themselves from the texture
+  // (edge blocks and mip filters fetch past the image extent), so a larger texture would
+  // bleed the previous image into the result. See https://github.com/Ludicon/spark.js/issues/42.
+  // It also needs every usage of this encode. Extra usages are fine.
+  #acquireInputTexture(width, height, mipmapCount, format, usage) {
+    const cached = this.#cachedInputTexture
+    if (
+      this.#cacheTempResources &&
+      cached &&
+      cached.width === width &&
+      cached.height === height &&
+      cached.format === format &&
+      (cached.usage & usage) === usage &&
+      cached.mipLevelCount >= mipmapCount
+    ) {
+      return cached
+    }
+
+    if (this.#cacheTempResources) cached?.destroy()
+
+    // When caching, honor the mipmap allocation hint (minSize does not apply, see above).
+    const allocMipLevelCount = Math.max(mipmapCount, this.#cacheAllocateMipmaps ? fullMipmapCount(width, height) : 1)
+    const viewFormats = this.#viewFormats(format)
+    const texture = this.#device.createTexture({
+      size: [width, height, 1],
+      mipLevelCount: allocMipLevelCount,
+      format,
+      usage,
+      ...(viewFormats ? { viewFormats } : {})
+    })
+    if (this.#cacheTempResources) {
+      this.#cachedInputTexture = texture
+    }
+    return texture
+  }
+
+  async #resolveUncompressedChannelCount(options, image) {
+    const formatOption = options.format ?? "rgb"
+    if (formatOption != "auto") {
+      const channels = resolveChannelCount(formatOption, SparkFormatMap)
+      if (channels === undefined) {
+        throw new Error(`Unsupported format: ${formatOption}`)
+      }
+      return channels
+    }
+
+    if (options.hdr || options.srgb) return 3
+    if (options.normal) return 2
+    if (image instanceof GPUTexture) {
+      if (image.format == "r8unorm" || image.format == "r16unorm") return 1
+      if (image.format == "rg8unorm" || image.format == "rg16unorm") return 2
+      return this.#detectChannelCountGPU(image)
+    }
+    return this.#detectChannelCount(imageToByteArray(image))
+  }
+
+  // encodeTexture without the codecs. Whenever possible the image is uploaded, and its mipmaps
+  // generated, directly in the output texture. An rgba8unorm intermediate texture is only needed
+  // for sRGB mipmaps (sRGB textures cannot be written by compute shaders), for r8 and rg8 mipmaps
+  // (not storage formats), and to write into a caller's texture. HDR textures are rgba16float, and
+  // rgb9e5 is packed from an rgba16float intermediate by a compute shader.
+  async #encodeUncompressed(image, options, width, height) {
+    const channels = await this.#resolveUncompressedChannelCount(options, image)
+    const { format, hdr, packed, srgb } = uncompressedFormat(options, channels)
+    const hdrUtil = hdr ? await this.#loadHdrUtilPipelines() : null
+    const packPipeline = packed ? await this.#loadPackPipeline() : null
+
+    // No awaits past this point: the cached input texture is shared with concurrent encodes.
+    const { mipmapCount, encodedMipmapCount } = resolveMipmapCount(options, width, height, 1)
+    const generateMipmaps = encodedMipmapCount > 1
+
+    // r8 and rg8 are written by rendering, rgba8 can also be written with a copy.
+    let requiredUsage = GPUTextureUsage.COPY_DST
+    if (channels < 3) requiredUsage |= GPUTextureUsage.RENDER_ATTACHMENT
+
+    const existing = options.outputTexture
+    const { reuse, outputMipLevel, outputLayer, outputOriginX, outputOriginY } = resolveOutputTexture(
+      options,
+      existing
+        ? {
+            width: existing.width,
+            height: existing.height,
+            mipLevelCount: existing.mipLevelCount,
+            layerCount: existing.depthOrArrayLayers,
+            format: (existing.usage & requiredUsage) === requiredUsage && existing.dimension === "2d" ? existing.format : "not copyable"
+          }
+        : null,
+      { width, height, mipmapCount, encodedMipmapCount, format }
+    )
+
+    const workingFormat = hdr ? "rgba16float" : "rgba8unorm"
+    const workInOutput = !reuse && format === workingFormat
+
+    let outputTexture = existing
+    if (!reuse) {
+      let usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC
+      if (!packed) usage |= GPUTextureUsage.RENDER_ATTACHMENT // rgb9e5 is not renderable.
+      if (workInOutput && generateMipmaps && !this.#useFragmentShader) usage |= GPUTextureUsage.STORAGE_BINDING
+      outputTexture = this.#device.createTexture({ size: [width, height, 1], mipLevelCount: mipmapCount, format, usage })
+    }
+
+    const isTexture = image instanceof GPUTexture
+    const flipY = Boolean(options.flipY)
+    const destination = level => ({
+      texture: outputTexture,
+      mipLevel: outputMipLevel + level,
+      origin: { x: outputOriginX, y: outputOriginY, z: outputLayer }
+    })
+
+    if (!isTexture && !generateMipmaps && !packed && outputTexture.usage & GPUTextureUsage.RENDER_ATTACHMENT) {
+      this.#device.queue.copyExternalImageToTexture({ source: image, flipY }, destination(0), { width, height })
+      return outputTexture
+    }
+
+    const workingTexture = workInOutput
+      ? outputTexture
+      : this.#acquireInputTexture(
+          width,
+          height,
+          encodedMipmapCount,
+          workingFormat,
+          this.#inputTextureUsage() | GPUTextureUsage.COPY_SRC | GPUTextureUsage.RENDER_ATTACHMENT
+        )
+
+    const commandEncoder = this.#device.createCommandEncoder()
+    commandEncoder.pushDebugGroup?.("spark load texture")
+
+    let sourceCopy // Holds the bytes of an sRGB source, so that sampling does not decode them.
+
+    if (!isTexture) {
+      this.#device.queue.copyExternalImageToTexture({ source: image, flipY }, { texture: workingTexture }, { width, height })
+    } else if (!flipY && image.usage & GPUTextureUsage.COPY_SRC && baseFormat(image.format) === workingTexture.format) {
+      commandEncoder.copyTextureToTexture({ texture: image }, { texture: workingTexture }, { width, height })
+    } else {
+      let source = image
+      // HDR textures are linear, so sRGB sources are decoded by sampling them.
+      if (!hdr && image.format.endsWith("-srgb")) {
+        sourceCopy = this.#device.createTexture({
+          size: [width, height, 1],
+          format: baseFormat(image.format),
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+        })
+        commandEncoder.copyTextureToTexture({ texture: image }, { texture: sourceCopy }, { width, height })
+        source = sourceCopy
+      }
+      this.#blit(commandEncoder, source, 0, { texture: workingTexture }, { width, height, flipY })
+    }
+
+    if (generateMipmaps) {
+      let colorMode = ColorMode.Linear
+      if (srgb) colorMode = this.#compatibilityMode ? ColorMode.sRGBManual : ColorMode.sRGB
+      if (channels == 4) colorMode |= ColorMode.Alpha
+      if (options.normal && !hdr) colorMode = ColorMode.Normal
+
+      this.#generateMipmaps(
+        commandEncoder,
+        workingTexture,
+        encodedMipmapCount,
+        width,
+        height,
+        colorMode,
+        options.mipsAlphaScale,
+        options.mipmapFilter,
+        options.wrap,
+        hdrUtil
+      )
+    }
+
+    let packBuffer
+    if (packed) {
+      packBuffer = this.#packLevels(commandEncoder, packPipeline, workingTexture, encodedMipmapCount, width, height, destination)
+    } else if (workingTexture !== outputTexture) {
+      let w = width
+      let h = height
+      for (let level = 0; level < encodedMipmapCount; level++) {
+        if (channels >= 3) {
+          commandEncoder.copyTextureToTexture({ texture: workingTexture, mipLevel: level }, destination(level), { width: w, height: h })
+        } else {
+          this.#blit(commandEncoder, workingTexture, level, destination(level), { width: w, height: h })
+        }
+        w = Math.max(1, Math.floor(w / 2))
+        h = Math.max(1, Math.floor(h / 2))
+      }
+    }
+
+    commandEncoder.popDebugGroup?.()
+    this.#device.queue.submit([commandEncoder.finish()])
+
+    sourceCopy?.destroy()
+    if (!this.#cacheTempResources) {
+      packBuffer?.destroy()
+      if (workingTexture !== outputTexture) workingTexture.destroy()
+    }
+
+    return outputTexture
+  }
+
+  #loadPackPipeline() {
+    this.#packPipeline ??= (async () => {
+      const module = this.#device.createShaderModule({ code: await shaders["rgb9e5.wgsl"](), label: "rgb9e5" })
+      return this.#device.createComputePipelineAsync({ layout: "auto", compute: { module, entryPoint: "pack" } })
+    })()
+    return this.#packPipeline
+  }
+
+  // Pack the mip levels of an rgba16float texture into rgb9e5, through a buffer. Returns the buffer.
+  #packLevels(encoder, pipeline, source, mipmapCount, width, height, destination) {
+    const levels = []
+    let size = 0
+    for (let level = 0; level < mipmapCount; level++) {
+      const w = Math.max(1, width >> level)
+      const h = Math.max(1, height >> level)
+      const bytesPerRow = Math.ceil((w * 4) / BYTES_PER_ROW_ALIGNMENT) * BYTES_PER_ROW_ALIGNMENT
+      levels.push({ w, h, bytesPerRow, offset: size })
+      size += bytesPerRow * h
+    }
+
+    let buffer = this.#cachedOutputBuffer
+    if (!this.#cacheTempResources || !buffer || buffer.size < size) {
+      if (this.#cacheTempResources) buffer?.destroy()
+      buffer = this.#device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC })
+      if (this.#cacheTempResources) this.#cachedOutputBuffer = buffer
+    }
+
+    const pass = encoder.beginComputePass()
+    pass.setPipeline(pipeline)
+    for (const [level, { w, h, bytesPerRow, offset }] of levels.entries()) {
+      const bindGroup = this.#device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: source.createView({ baseMipLevel: level, mipLevelCount: 1, usage: GPUTextureUsage.TEXTURE_BINDING }) },
+          { binding: 1, resource: { buffer, offset, size: bytesPerRow * h } }
+        ]
+      })
+      pass.setBindGroup(0, bindGroup)
+      pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8))
+    }
+    pass.end()
+
+    for (const [level, { w, h, bytesPerRow, offset }] of levels.entries()) {
+      encoder.copyBufferToTexture({ buffer, offset, bytesPerRow }, destination(level), { width: w, height: h })
+    }
+    return buffer
+  }
+
+  // Render a mip level of `source` into a region of a mip level and layer of another texture,
+  // converting the format, and flipping it vertically if requested.
+  #blit(encoder, source, sourceLevel, { texture, mipLevel = 0, origin = {} }, { width, height, flipY = false }) {
+    const key = texture.format + (flipY ? " flipped" : "")
+    let pipeline = this.#blitPipelines.get(key)
+    if (!pipeline) {
+      pipeline = this.#device.createRenderPipeline({
+        label: `blit-pipeline-${key}`,
+        layout: "auto",
+        vertex: { module: this.#utilsModule, entryPoint: "fullscreen_vs" },
+        fragment: { module: this.#utilsModule, entryPoint: flipY ? "flipy_fs" : "resize_fs", targets: [{ format: texture.format }] },
+        primitive: { topology: "triangle-strip", stripIndexFormat: "uint32" }
+      })
+      this.#blitPipelines.set(key, pipeline)
+    }
+
+    this.#updateUniformBuffer(BLIT_UNIFORM_SLOT, ColorMode.Linear)
+
+    const bindGroup = this.#device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: source.createView({ baseMipLevel: sourceLevel, mipLevelCount: 1, usage: GPUTextureUsage.TEXTURE_BINDING }) },
+        { binding: 2, resource: this.#defaultSampler },
+        this.#uniformBinding(BLIT_UNIFORM_SLOT)
+      ]
+    })
+
+    const view = texture.createView({
+      baseMipLevel: mipLevel,
+      mipLevelCount: 1,
+      baseArrayLayer: origin.z ?? 0,
+      arrayLayerCount: 1,
+      dimension: "2d",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT
+    })
+
+    // Load, so that the texels outside of the viewport are preserved.
+    const pass = encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: "load", storeOp: "store" }] })
+    pass.setViewport(origin.x ?? 0, origin.y ?? 0, width, height, 0, 1)
+    pass.setPipeline(pipeline)
+    pass.setBindGroup(0, bindGroup)
+    pass.draw(4)
+    pass.end()
+  }
+
   /**
    * Returns the time (in milliseconds) it took to perform the most recent `encodeTexture()` call.
    *
@@ -1053,7 +1374,7 @@ class Spark {
     return elapsedMilliseconds
   }
 
-  async #init(device, preload, useTimestampQueries, verbose, cacheTempResources) {
+  async #init(device, preload, useTimestampQueries, verbose, cacheTempResources, codecs) {
     assert(device, "device is required")
     assert(isWebGPU(device), "device is not a WebGPU device")
 
@@ -1068,7 +1389,8 @@ class Spark {
     // When supported, texture-compression-unaligned lifts the block alignment requirement.
     this.#supportsUnalignedTextures = device.features.has("texture-compression-unaligned")
 
-    this.#supportedFormats = detectWebGPUFormats(this.#device)
+    this.#codecs = codecs
+    this.#supportedFormats = codecs ? detectWebGPUFormats(this.#device) : new Set()
     this.#defaultSampler = this.#device.createSampler({
       magFilter: "linear",
       minFilter: "linear"
@@ -1142,6 +1464,7 @@ class Spark {
       code: await shaders["utils.wgsl"](),
       label: "utils"
     })
+    this.#utilsModule = shaderModule
 
     // Optional: check for compilation errors
     if (typeof shaderModule.compilationInfo == "function") {
